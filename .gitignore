@@ -1,0 +1,8 @@
+﻿.gradle/
+**/build/
+local.properties
+*.jks
+*.keystore
+.env
+**/.env
+/models/gigaam-v4-ctc-e2e/model.int8.onnx

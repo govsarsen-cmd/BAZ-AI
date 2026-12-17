@@ -1,0 +1,6 @@
+BAZ AI Stage 0/1 starter project
+Package: com.bazassistant.app
+Target device: POCO M4 Pro 5G / Android 13 / 6 GB RAM
+Status: source scaffold generated; not built in this environment (Android SDK/Gradle are not installed here).
+First task: build and install, then perform the 8-hour Xiaomi microphone foreground-service test.
+No ASR, TTS, OpenRouter, Telegram, music, or wake-word functionality is included yet by design.
