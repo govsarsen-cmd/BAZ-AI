@@ -30,6 +30,17 @@ import java.io.FileOutputStream
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
+import com.bazassistant.app.commands.LocalCommandEngine
+import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
+import com.bazassistant.app.ai.AiChatMessage
+import com.bazassistant.app.ai.AiSettingsActivity
+import com.bazassistant.app.ai.OpenRouterClient
+import com.bazassistant.app.ai.OpenRouterKeyStore
+import com.bazassistant.app.ai.OpenRouterQuota
+import com.bazassistant.app.ai.OpenRouterPrivacy
+import com.bazassistant.app.ai.OpenRouterStreamListener
+import okhttp3.Call
+import android.view.View
 
 /**
  * Stage 4: button-activated local voice loop.
@@ -64,10 +75,23 @@ class VoiceLoopActivity : Activity() {
     private var captureThread: Thread? = null
     private var recognizer: OfflineRecognizer? = null
     private var pendingStartAfterPermission = false
+    private lateinit var commandEngine: LocalCommandEngine // BAZ_STAGE5_COMMAND_ENGINE
+    private lateinit var speechOutput: AndroidSpeechOutput
+    private var lastSpeechText: String = ""
+    // BAZ_STAGE6_OPENROUTER
+    private lateinit var openRouterKeyStore: OpenRouterKeyStore
+    private lateinit var openRouterClient: OpenRouterClient
+    private var activeAiCall: Call? = null
+    private val aiHistory = mutableListOf<AiChatMessage>()
+    private lateinit var cancelAiButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "BAZ · Голосовой цикл"
+        commandEngine = LocalCommandEngine(this)
+        speechOutput = AndroidSpeechOutput(this)
+        openRouterKeyStore = OpenRouterKeyStore(this)
+        openRouterClient = OpenRouterClient()
+        title = "BAZ · Stage 5"
         buildScreen()
         refreshFiles()
     }
@@ -78,12 +102,12 @@ class VoiceLoopActivity : Activity() {
             setPadding(dp(20), dp(22), dp(20), dp(28))
             setBackgroundColor(0xFFF4F7FB.toInt())
         }
-        root.addView(makeText("BAZ · STAGE 4", 13f, 0xFF3769B4.toInt(), true))
+        root.addView(makeText("BAZ · STAGE 5", 13f, 0xFF3769B4.toInt(), true))
         root.addView(makeText("Кнопочный Voice Loop", 26f, 0xFF142238.toInt(), true, 6))
         root.addView(makeText(
             "Нажми кнопку, произнеси команду и замолчи. Silero VAD завершит фразу после паузы, " +
-                "GigaAM-v4 распознает её офлайн, а BAZ покажет локальную интерпретацию. Команды пока только " +
-                "определяются — фактическое выполнение будет на Stage 5.",
+                "GigaAM-v4 распознает её офлайн, Local Command Engine выполнит разрешённую команду, " +
+                "а BAZ ответит голосом. Аудио остаётся в RAM, сеть не используется.",
             14f, 0xFF485970.toInt(), false, 10
         ))
 
@@ -95,6 +119,21 @@ class VoiceLoopActivity : Activity() {
         root.addView(statusText)
         listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
         root.addView(listenButton, topParams(12))
+        root.addView(makeButton("ПОВТОРИТЬ ОТВЕТ") {
+            if (lastSpeechText.isNotBlank()) speechOutput.speak(lastSpeechText)
+        }, topParams(8))
+        root.addView(makeButton("НАСТРОЙКИ ИИ · OPENROUTER") {
+            startActivity(Intent(this, AiSettingsActivity::class.java))
+        }, topParams(8))
+        root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
+            aiHistory.clear()
+            interpretationText.text = "Контекст разговора очищен."
+            statusText.text = "Локальный контекст очищен."
+        }, topParams(8))
+        cancelAiButton = makeButton("ОТМЕНИТЬ AI-ЗАПРОС") { cancelAiRequest() }.apply {
+            visibility = View.GONE
+        }
+        root.addView(cancelAiButton, topParams(8))
 
         root.addView(makeText("РАСПОЗНАННЫЙ ТЕКСТ", 12f, 0xFF60728B.toInt(), true, 20))
         transcriptText = makeText("Здесь появится текст твоей команды.", 18f, 0xFF142238.toInt(), true, 6)
@@ -237,6 +276,10 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun startListening() {
+        activeAiCall?.cancel()
+        activeAiCall = null
+        if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+        speechOutput.stop()
         isListening = true
         listenButton.text = "ОСТАНОВИТЬ ПРОСЛУШИВАНИЕ"
         listenButton.isEnabled = true
@@ -409,11 +452,10 @@ class VoiceLoopActivity : Activity() {
             } finally {
                 stream.release()
             }
-            val interpretation = LocalCommandInterpreter.interpret(result)
+            val commandOutcome = commandEngine.execute(result)
             runOnUiThread {
                 transcriptText.text = if (result.isBlank()) "(пустой результат)" else result
-                interpretationText.text = interpretation
-                statusText.text = "Готово · VAD 450 мс · GigaAM-v4\n" +
+                statusText.text = "Готово · Stage 6 · ${speechOutput.engineLabel}\n" +
                     "Длина фразы: ${"%.2f".format(Locale.US, duration)} с\n" +
                     "Загрузка ASR: ${initMs} мс\n" +
                     "Распознавание: ${"%.0f".format(Locale.US, decodeMs)} мс\n" +
@@ -421,6 +463,14 @@ class VoiceLoopActivity : Activity() {
                     "Аудиофайл не создавался."
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
                 refreshFiles()
+                if (commandOutcome.handled) {
+                    interpretationText.text = commandOutcome.displayText
+                    lastSpeechText = commandOutcome.speechText
+                    speechOutput.speak(commandOutcome.speechText)
+                } else {
+                    interpretationText.text = "Локальная команда не найдена. Передаю запрос разговорному ИИ…"
+                    requestAiAnswer(result)
+                }
             }
         } catch (e: Exception) {
             runOnUiThread {
@@ -431,6 +481,124 @@ class VoiceLoopActivity : Activity() {
         }
     }
 
+    private fun requestAiAnswer(userText: String) {
+        activeAiCall?.cancel()
+        activeAiCall = null
+        if (!::cancelAiButton.isInitialized) return
+
+        if (OpenRouterPrivacy.looksSensitive(userText)) {
+            cancelAiButton.visibility = View.GONE
+            val message = "Похоже, в запросе есть пароль, ключ, платёжные или медицинские данные. Я не отправил его в облако. Удали личные сведения и повтори вопрос."
+            interpretationText.text = message
+            lastSpeechText = message
+            speechOutput.speak(message)
+            statusText.text = "Запрос остановлен локальным фильтром приватности."
+            return
+        }
+
+        if (!OpenRouterPrivacy.isCloudTextAllowed(this)) {
+            cancelAiButton.visibility = View.GONE
+            val message = "Облачный ИИ отключён настройкой приватности. Открой настройки ИИ и отдельно разреши отправку текста несекретных вопросов."
+            interpretationText.text = message
+            lastSpeechText = message
+            speechOutput.speak(message)
+            statusText.text = "Передача текста в облако не разрешена."
+            return
+        }
+
+        val apiKey = try {
+            openRouterKeyStore.readApiKey()
+        } catch (_: Exception) {
+            null
+        }
+        if (apiKey.isNullOrBlank()) {
+            cancelAiButton.visibility = View.GONE
+            val message = "Для разговорного режима добавь API-ключ OpenRouter в настройках ИИ. Локальные команды работают без него."
+            interpretationText.text = message
+            lastSpeechText = message
+            speechOutput.speak(message)
+            statusText.text = "Нет API-ключа OpenRouter. Открой настройки ИИ."
+            return
+        }
+
+        val quota = OpenRouterQuota.reserve(this)
+        if (!quota.allowed) {
+            cancelAiButton.visibility = View.GONE
+            val message = quota.message
+            interpretationText.text = message
+            lastSpeechText = message
+            speechOutput.speak(message)
+            statusText.text = "Лимит ИИ: ${quota.usedToday}/${quota.dailyLimit} за сегодня."
+            return
+        }
+
+        val answer = StringBuilder()
+        val historySnapshot = aiHistory.toList()
+        cancelAiButton.visibility = View.VISIBLE
+        interpretationText.text = "BAZ подключается к OpenRouter…"
+        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Повторов автоматически нет."
+
+        activeAiCall = openRouterClient.stream(
+            apiKey = apiKey,
+            history = historySnapshot,
+            userMessage = userText,
+            listener = object : OpenRouterStreamListener {
+                override fun onDelta(text: String) {
+                    answer.append(text)
+                    val partial = answer.toString()
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            interpretationText.text = partial
+                        }
+                    }
+                }
+
+                override fun onComplete() {
+                    val fullAnswer = answer.toString().trim()
+                    runOnUiThread {
+                        activeAiCall = null
+                        cancelAiButton.visibility = View.GONE
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (fullAnswer.isBlank()) {
+                            val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
+                            interpretationText.text = message
+                            lastSpeechText = message
+                            speechOutput.speak(message)
+                            return@runOnUiThread
+                        }
+                        aiHistory += AiChatMessage("user", userText)
+                        aiHistory += AiChatMessage("assistant", fullAnswer)
+                        while (aiHistory.size > 12) aiHistory.removeAt(0)
+                        interpretationText.text = fullAnswer
+                        lastSpeechText = fullAnswer
+                        speechOutput.speak(fullAnswer)
+                        statusText.text = "Ответ получен через OpenRouter · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
+                    }
+                }
+
+                override fun onError(message: String) {
+                    runOnUiThread {
+                        activeAiCall = null
+                        cancelAiButton.visibility = View.GONE
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
+                        interpretationText.text = "$message\n\n$fallback"
+                        lastSpeechText = fallback
+                        speechOutput.speak(fallback)
+                        statusText.text = "OpenRouter недоступен. Автоматический повтор не выполнялся."
+                    }
+                }
+            }
+        )
+    }
+
+    private fun cancelAiRequest() {
+        activeAiCall?.cancel()
+        activeAiCall = null
+        if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+        statusText.text = "Запрос к ИИ отменён."
+        interpretationText.text = "Запрос отменён."
+    }
     override fun onPause() {
         // A button-activated listening session must not continue after the screen is left.
         if (isListening) stopListeningByUser()
@@ -445,7 +613,11 @@ class VoiceLoopActivity : Activity() {
             try { runningCapture?.join() } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
+        activeAiCall?.cancel()
+        openRouterClient.shutdown()
         worker.shutdown()
+        speechOutput.shutdown()
+
         super.onDestroy()
     }
 
@@ -477,85 +649,4 @@ class VoiceLoopActivity : Activity() {
     ).apply { topMargin = dp(top) }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-}
-
-private object LocalCommandInterpreter {
-    private val numberWords = mapOf(
-        "ноль" to 0, "один" to 1, "одна" to 1, "одно" to 1, "одну" to 1,
-        "два" to 2, "две" to 2, "три" to 3, "четыре" to 4, "пять" to 5,
-        "шесть" to 6, "семь" to 7, "восемь" to 8, "девять" to 9,
-        "десять" to 10, "одиннадцать" to 11, "двенадцать" to 12, "тринадцать" to 13,
-        "четырнадцать" to 14, "пятнадцать" to 15, "шестнадцать" to 16, "семнадцать" to 17,
-        "восемнадцать" to 18, "девятнадцать" to 19, "двадцать" to 20, "тридцать" to 30,
-        "сорок" to 40, "пятьдесят" to 50, "шестьдесят" to 60, "семьдесят" to 70,
-        "восемьдесят" to 80, "девяносто" to 90, "сто" to 100, "двести" to 200,
-        "триста" to 300, "четыреста" to 400, "пятьсот" to 500, "шестьсот" to 600,
-        "семьсот" to 700, "восемьсот" to 800, "девятьсот" to 900
-    )
-
-    fun interpret(raw: String): String {
-        if (raw.isBlank()) return "Команда не распознана. Попробуй ещё раз."
-        val normalized = normalize(raw)
-        val actions = mutableListOf<String>()
-        if (normalized.contains("таймер")) {
-            val duration = parseDuration(normalized)
-            actions += if (duration != null && duration > 0) {
-                "Поставить таймер на $duration сек."
-            } else {
-                "Таймер распознан, но длительность нужно уточнить."
-            }
-        }
-        if (normalized.contains("telegram")) {
-            if (normalized.contains("открой") || normalized.contains("запусти")) actions += "Открыть Telegram."
-            if (normalized.contains("прочитай") || normalized.contains("прочесть") || normalized.contains("читай")) {
-                actions += "Прочитать доступные новые уведомления Telegram."
-            }
-        }
-        if (normalized.contains("потише") || normalized.contains("тише") ||
-            normalized.contains("уменьши громкость") || normalized.contains("сделай звук меньше")) {
-            actions += "Уменьшить громкость."
-        }
-        if (normalized.contains("следующий трек") || normalized == "следующий") actions += "Переключить следующий трек."
-        if (normalized.contains("soundcloud") && (normalized.contains("включи") || normalized.contains("музык") || normalized.contains("открой"))) {
-            actions += "Открыть музыкальный сервис SoundCloud / передать поисковый запрос."
-        }
-        val clean = normalized.removePrefix("баз ").removePrefix("бас ").trim()
-        if (actions.isEmpty()) {
-            return "Пока не найдено известное локальное намерение.\n" +
-                "Нормализованный текст: $clean\n" +
-                "На Stage 5 добавим расширенный набор команд."
-        }
-        return "BAZ понял команду как:\n" + actions.distinct().joinToString("\n") +
-            "\n\nЭто предварительный разбор Stage 4. Команда пока не выполнялась."
-    }
-
-    private fun normalize(text: String): String {
-        var value = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
-            .replace('ё', 'е')
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-            .replace(Regex("\\s+"), " ").trim()
-        value = value.replace(Regex("\\bтелеграмм?\\b"), "telegram")
-            .replace(Regex("\\bтелеграмму\\b"), "telegram")
-            .replace(Regex("\\bсаунд\\s*клауд\\b"), "soundcloud")
-            .replace(Regex("\\bсаундклауд\\b"), "soundcloud")
-            .replace(Regex("\\bсаунклауд\\b"), "soundcloud")
-            .replace(Regex("\\bsound\\s*cloud\\b"), "soundcloud")
-        if (value.startsWith("баз ")) value = value.removePrefix("баз ")
-        if (value.startsWith("бас ")) value = value.removePrefix("бас ")
-        return value.replace(Regex("\\s+"), " ").trim()
-    }
-
-    private fun parseDuration(text: String): Long? {
-        val digitMatch = Regex("(\\d+)\\s*(секунд|секунды|секунда|минут|минута|минуты)").find(text)
-        if (digitMatch != null) {
-            val number = digitMatch.groupValues[1].toLongOrNull() ?: return null
-            return if (digitMatch.groupValues[2].startsWith("мин")) number * 60L else number
-        }
-        val unitMatch = Regex("(.+?)\\s*(секунд|секунды|секунда|минут|минута|минуты)").find(text) ?: return null
-        val beforeUnit = unitMatch.groupValues[1].trim().split(' ').takeLast(3)
-        var value = 0
-        for (word in beforeUnit) value += numberWords[word] ?: 0
-        if (value <= 0) return null
-        return if (unitMatch.groupValues[2].startsWith("мин")) value * 60L else value.toLong()
-    }
 }

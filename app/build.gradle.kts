@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     alias(libs.plugins.android.application)
 }
 
@@ -32,4 +32,5 @@ kotlin {
 
 dependencies {
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

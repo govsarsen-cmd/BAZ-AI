@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">BAZ AI — Stage 1</string>
+    <string name="app_name">BAZ AI — Stage 5</string>
     <string name="mic_service_description">Тест фоновой устойчивости микрофона BAZ</string>
 </resources>

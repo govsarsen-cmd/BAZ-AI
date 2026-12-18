@@ -1,4 +1,4 @@
-﻿.gradle/
+.gradle/
 **/build/
 local.properties
 *.jks
@@ -6,3 +6,4 @@ local.properties
 .env
 **/.env
 /models/gigaam-v4-ctc-e2e/model.int8.onnx
+.stage5-backup/
