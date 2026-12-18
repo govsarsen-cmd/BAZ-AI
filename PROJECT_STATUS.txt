@@ -1,6 +1,23 @@
-BAZ AI Stage 0/1 starter project
+BAZ AI — Stage 6: Multi-provider cloud text AI
 Package: com.bazassistant.app
 Target device: POCO M4 Pro 5G / Android 13 / 6 GB RAM
-Status: source scaffold generated; not built in this environment (Android SDK/Gradle are not installed here).
-First task: build and install, then perform the 8-hour Xiaomi microphone foreground-service test.
-No ASR, TTS, OpenRouter, Telegram, music, or wake-word functionality is included yet by design.
+Base project snapshot supplied by user: BAZ_AI_Starter ZIP.
+
+Existing local pipeline preserved:
+- GigaAM-v4 CTC INT8 ASR and Silero VAD.
+- LocalCommandEngine remains first priority; local commands are not sent to cloud.
+- AndroidSpeechOutput keeps RuVoice/Silero TTS preference and Android system TTS fallback.
+- Microphone audio is processed locally in RAM and is never uploaded.
+
+Stage 6 cloud providers:
+- Groq, Google Gemini, Cloudflare Workers AI, and the existing OpenRouter route.
+- Common OpenAI-compatible streaming transport, provider/model selection, separate encrypted credentials.
+- Cloudflare Account ID and API token are stored in the provider's encrypted credential payload.
+- Android Keystore AES-GCM encryption for each provider credential set.
+- Explicit, revocable consent; only recognized non-sensitive text and up to 12 history messages may be sent.
+- HTTP errors and 429 Retry-After are surfaced; requests are cancellable.
+- No automatic retries and no automatic provider fallback.
+
+Build note:
+- This uploaded ZIP did not include gradle/libs.versions.toml or gradle/wrapper/gradle-wrapper.properties and gradle-wrapper.jar.
+- Therefore the Android Gradle build cannot be run from this archive as supplied. Restore the Gradle version catalog and wrapper files from the user's working copy before building.

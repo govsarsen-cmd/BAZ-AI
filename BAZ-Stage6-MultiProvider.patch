@@ -1,0 +1,1196 @@
+diff --git a/.gitignore b/.gitignore
+index f3546b7167cee9dfd5799bd668410f24cbce87f5..f932921514b40861f5c348f0d447ffa1f77e355d 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,6 @@ local.properties
+ **/.env
+ /models/gigaam-v4-ctc-e2e/model.int8.onnx
+ .stage5-backup/
++.stage2-backup/
++.stage4-backup/
++.stage6-backup/
+diff --git a/PROJECT_STATUS.txt b/PROJECT_STATUS.txt
+index 995b4ac0d8c082cbceab4bf89758b35b2e3041c6..431566963f1e0406857ac7d43add984d4e97fb0f 100644
+--- a/PROJECT_STATUS.txt
++++ b/PROJECT_STATUS.txt
+@@ -1,6 +1,23 @@
+-BAZ AI Stage 0/1 starter project
++BAZ AI — Stage 6: Multi-provider cloud text AI
+ Package: com.bazassistant.app
+ Target device: POCO M4 Pro 5G / Android 13 / 6 GB RAM
+-Status: source scaffold generated; not built in this environment (Android SDK/Gradle are not installed here).
+-First task: build and install, then perform the 8-hour Xiaomi microphone foreground-service test.
+-No ASR, TTS, OpenRouter, Telegram, music, or wake-word functionality is included yet by design.
++Base project snapshot supplied by user: BAZ_AI_Starter ZIP.
++
++Existing local pipeline preserved:
++- GigaAM-v4 CTC INT8 ASR and Silero VAD.
++- LocalCommandEngine remains first priority; local commands are not sent to cloud.
++- AndroidSpeechOutput keeps RuVoice/Silero TTS preference and Android system TTS fallback.
++- Microphone audio is processed locally in RAM and is never uploaded.
++
++Stage 6 cloud providers:
++- Groq, Google Gemini, Cloudflare Workers AI, and the existing OpenRouter route.
++- Common OpenAI-compatible streaming transport, provider/model selection, separate encrypted credentials.
++- Cloudflare Account ID and API token are stored in the provider's encrypted credential payload.
++- Android Keystore AES-GCM encryption for each provider credential set.
++- Explicit, revocable consent; only recognized non-sensitive text and up to 12 history messages may be sent.
++- HTTP errors and 429 Retry-After are surfaced; requests are cancellable.
++- No automatic retries and no automatic provider fallback.
++
++Build note:
++- This uploaded ZIP did not include gradle/libs.versions.toml or gradle/wrapper/gradle-wrapper.properties and gradle-wrapper.jar.
++- Therefore the Android Gradle build cannot be run from this archive as supplied. Restore the Gradle version catalog and wrapper files from the user's working copy before building.
+diff --git a/README_STAGE6_MULTIPROVIDER_RU.md b/README_STAGE6_MULTIPROVIDER_RU.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c268d73cefd4918a3511b55f11ba5217bd1206cd
+--- /dev/null
++++ b/README_STAGE6_MULTIPROVIDER_RU.md
+@@ -0,0 +1,55 @@
++# BAZ AI — Stage 6 Multi-Provider
++
++Stage 6 extends the existing OpenRouter integration with Groq, Google Gemini and Cloudflare Workers AI. OpenRouter remains available as a compatibility option.
++
++## What changed
++
++- One provider interface and one cancellable SSE streaming client.
++- Provider and model selection are saved locally.
++- Separate encrypted credentials for each provider. Each provider has its own AES-GCM key in Android Keystore.
++- Cloudflare Account ID and API token are stored together in that provider's encrypted payload.
++- Explicit, revocable cloud-text consent. Only recognized, non-sensitive text and up to 12 prior chat messages can be sent.
++- Microphone audio, local commands and Telegram notifications are never sent by this integration.
++- HTTP errors are provider-specific. HTTP 429 displays `Retry-After` when the server supplies it.
++- No automatic retry and no automatic provider switching.
++
++## Provider setup
++
++1. Open **BAZ · Voice Loop → НАСТРОЙКИ ИИ · ПРОВАЙДЕРЫ**.
++2. Select a provider and model.
++3. Enter its API key and save it.
++4. For Cloudflare, also enter the 32-character Account ID. Create a Workers AI API token with `Workers AI - Read` and `Workers AI - Edit`.
++5. Enable cloud-text consent only if you want to send recognized questions to the selected provider.
++6. Press **ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ**.
++
++The API key field is write-only: saved keys are not displayed again. Leave it empty to keep the current key. Use the delete button to remove the selected provider's credentials.
++
++## Endpoints and default models
++
++| Provider | Endpoint | Default model |
++|---|---|---|
++| Groq | `https://api.groq.com/openai/v1/chat/completions` | `openai/gpt-oss-20b` |
++| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | `gemini-3.8-flash` |
++| Cloudflare Workers AI | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions` | `@cf/zai-org/glm-4.7-flash` |
++| OpenRouter | `https://openrouter.ai/api/v1/chat/completions` | `openrouter/free` |
++
++The model list in `AiProvider.kt` is a curated starting list, not a live catalogue. Providers can add, rename or retire models; update the IDs in that file when needed.
++
++## Privacy and routing
++
++- `LocalCommandEngine` still runs before the cloud route.
++- Recognized text is checked by the local sensitive-data filter.
++- If consent is off, or the input looks sensitive, no cloud request is made.
++- The current question plus at most 12 stored chat messages are sent to the selected provider.
++- The audio stream remains local to the device and is not included in HTTP requests.
++- Provider failures are reported to the user. BAZ does not retry or fall back to another provider automatically.
++
++## Build and verification
++
++Run from the project root on Windows:
++
++```powershell
++.\gradlew.bat assembleDebug
++```
++
++The ZIP supplied for this patch did not contain `gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties` or `gradle/wrapper/gradle-wrapper.jar`. Restore these files from the working project before building. The patch can be applied to the source files in the supplied ZIP, but an Android build could not be run against the incomplete Gradle wrapper/catalog in that ZIP.
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 6cb35b01097a90f26849e47442488cd414c21bba..7a38c73d39802c44041d1f0e1a91764b823f029d 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -55,6 +55,6 @@
+             <activity
+             android:name=".ai.AiSettingsActivity"
+             android:exported="false"
+-            android:label="BAZ AI · OpenRouter" />
++            android:label="BAZ AI · Провайдеры ИИ" />
+     </application>
+ </manifest>
+diff --git a/app/src/main/java/com/bazassistant/app/VoiceLoopActivity.kt b/app/src/main/java/com/bazassistant/app/VoiceLoopActivity.kt
+index 8b539b44f690a12b70ecc6fb613f918d2b1e5ee3..2e8e15d64e332920b25f4ccb463adaa65d8ee432 100644
+--- a/app/src/main/java/com/bazassistant/app/VoiceLoopActivity.kt
++++ b/app/src/main/java/com/bazassistant/app/VoiceLoopActivity.kt
+@@ -34,18 +34,19 @@ import com.bazassistant.app.commands.LocalCommandEngine
+ import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
+ import com.bazassistant.app.ai.AiChatMessage
+ import com.bazassistant.app.ai.AiSettingsActivity
+-import com.bazassistant.app.ai.OpenRouterClient
+-import com.bazassistant.app.ai.OpenRouterKeyStore
++import com.bazassistant.app.ai.AiCredentialStore
++import com.bazassistant.app.ai.AiProviderClient
++import com.bazassistant.app.ai.AiProviderSettings
+ import com.bazassistant.app.ai.OpenRouterQuota
+-import com.bazassistant.app.ai.OpenRouterPrivacy
+-import com.bazassistant.app.ai.OpenRouterStreamListener
++import com.bazassistant.app.ai.AiPrivacy
++import com.bazassistant.app.ai.AiProviderStreamListener
+ import okhttp3.Call
+ import android.view.View
+ 
+ /**
+  * Stage 4: button-activated local voice loop.
+- * AudioRecord -> Silero VAD -> GigaAM-v4 -> text normalization -> local intent preview.
+- * Audio is processed in RAM only; no audio file is written and no network request is made.
++ * AudioRecord -> Silero VAD -> GigaAM-v4 -> text normalization -> local intent routing.
++ * Audio is processed in RAM only; optional cloud requests receive recognized text, never audio.
+  */
+ class VoiceLoopActivity : Activity() {
+     companion object {
+@@ -78,9 +79,9 @@ class VoiceLoopActivity : Activity() {
+     private lateinit var commandEngine: LocalCommandEngine // BAZ_STAGE5_COMMAND_ENGINE
+     private lateinit var speechOutput: AndroidSpeechOutput
+     private var lastSpeechText: String = ""
+-    // BAZ_STAGE6_OPENROUTER
+-    private lateinit var openRouterKeyStore: OpenRouterKeyStore
+-    private lateinit var openRouterClient: OpenRouterClient
++    // BAZ_STAGE6_MULTIPROVIDER
++    private lateinit var aiCredentialStore: AiCredentialStore
++    private lateinit var aiProviderClient: AiProviderClient
+     private var activeAiCall: Call? = null
+     private val aiHistory = mutableListOf<AiChatMessage>()
+     private lateinit var cancelAiButton: Button
+@@ -89,9 +90,9 @@ class VoiceLoopActivity : Activity() {
+         super.onCreate(savedInstanceState)
+         commandEngine = LocalCommandEngine(this)
+         speechOutput = AndroidSpeechOutput(this)
+-        openRouterKeyStore = OpenRouterKeyStore(this)
+-        openRouterClient = OpenRouterClient()
+-        title = "BAZ · Stage 5"
++        aiCredentialStore = AiCredentialStore(this)
++        aiProviderClient = AiProviderClient()
++        title = "BAZ · Stage 6"
+         buildScreen()
+         refreshFiles()
+     }
+@@ -102,12 +103,12 @@ class VoiceLoopActivity : Activity() {
+             setPadding(dp(20), dp(22), dp(20), dp(28))
+             setBackgroundColor(0xFFF4F7FB.toInt())
+         }
+-        root.addView(makeText("BAZ · STAGE 5", 13f, 0xFF3769B4.toInt(), true))
++        root.addView(makeText("BAZ · STAGE 6", 13f, 0xFF3769B4.toInt(), true))
+         root.addView(makeText("Кнопочный Voice Loop", 26f, 0xFF142238.toInt(), true, 6))
+         root.addView(makeText(
+-            "Нажми кнопку, произнеси команду и замолчи. Silero VAD завершит фразу после паузы, " +
+-                "GigaAM-v4 распознает её офлайн, Local Command Engine выполнит разрешённую команду, " +
+-                "а BAZ ответит голосом. Аудио остаётся в RAM, сеть не используется.",
++            "Нажми кнопку, произнеси команду и замолчи. Сначала BAZ проверит локальные команды; " +
++                "только если команда не распознана, после отдельного согласия может отправить в выбранный облачный ИИ " +
++                "распознанный текст и ограниченную историю. Аудио остаётся в RAM.",
+             14f, 0xFF485970.toInt(), false, 10
+         ))
+ 
+@@ -122,7 +123,7 @@ class VoiceLoopActivity : Activity() {
+         root.addView(makeButton("ПОВТОРИТЬ ОТВЕТ") {
+             if (lastSpeechText.isNotBlank()) speechOutput.speak(lastSpeechText)
+         }, topParams(8))
+-        root.addView(makeButton("НАСТРОЙКИ ИИ · OPENROUTER") {
++        root.addView(makeButton("НАСТРОЙКИ ИИ · ПРОВАЙДЕРЫ") {
+             startActivity(Intent(this, AiSettingsActivity::class.java))
+         }, topParams(8))
+         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
+@@ -486,7 +487,7 @@ class VoiceLoopActivity : Activity() {
+         activeAiCall = null
+         if (!::cancelAiButton.isInitialized) return
+ 
+-        if (OpenRouterPrivacy.looksSensitive(userText)) {
++        if (AiPrivacy.looksSensitive(userText)) {
+             cancelAiButton.visibility = View.GONE
+             val message = "Похоже, в запросе есть пароль, ключ, платёжные или медицинские данные. Я не отправил его в облако. Удали личные сведения и повтори вопрос."
+             interpretationText.text = message
+@@ -496,7 +497,7 @@ class VoiceLoopActivity : Activity() {
+             return
+         }
+ 
+-        if (!OpenRouterPrivacy.isCloudTextAllowed(this)) {
++        if (!AiPrivacy.isCloudTextAllowed(this)) {
+             cancelAiButton.visibility = View.GONE
+             val message = "Облачный ИИ отключён настройкой приватности. Открой настройки ИИ и отдельно разреши отправку текста несекретных вопросов."
+             interpretationText.text = message
+@@ -506,18 +507,20 @@ class VoiceLoopActivity : Activity() {
+             return
+         }
+ 
+-        val apiKey = try {
+-            openRouterKeyStore.readApiKey()
++        val selection = AiProviderSettings.selection(this)
++        val provider = selection.provider
++        val credentials = try {
++            aiCredentialStore.read(provider)
+         } catch (_: Exception) {
+             null
+         }
+-        if (apiKey.isNullOrBlank()) {
++        if (credentials == null) {
+             cancelAiButton.visibility = View.GONE
+-            val message = "Для разговорного режима добавь API-ключ OpenRouter в настройках ИИ. Локальные команды работают без него."
++            val message = "Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него."
+             interpretationText.text = message
+             lastSpeechText = message
+             speechOutput.speak(message)
+-            statusText.text = "Нет API-ключа OpenRouter. Открой настройки ИИ."
++            statusText.text = "Нет учётных данных ${provider.displayName}. Открой настройки ИИ."
+             return
+         }
+ 
+@@ -533,63 +536,75 @@ class VoiceLoopActivity : Activity() {
+         }
+ 
+         val answer = StringBuilder()
+-        val historySnapshot = aiHistory.toList()
++        val historySnapshot = aiHistory.takeLast(12).toList()
+         cancelAiButton.visibility = View.VISIBLE
+-        interpretationText.text = "BAZ подключается к OpenRouter…"
+-        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Повторов автоматически нет."
+-
+-        activeAiCall = openRouterClient.stream(
+-            apiKey = apiKey,
+-            history = historySnapshot,
+-            userMessage = userText,
+-            listener = object : OpenRouterStreamListener {
+-                override fun onDelta(text: String) {
+-                    answer.append(text)
+-                    val partial = answer.toString()
+-                    runOnUiThread {
+-                        if (!isFinishing && !isDestroyed) {
+-                            interpretationText.text = partial
++        interpretationText.text = "BAZ подключается к ${provider.displayName}…"
++        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Автоматических повторов и переключения провайдера нет."
++
++        activeAiCall = try {
++            aiProviderClient.stream(
++                provider = provider,
++                model = selection.model,
++                credentials = credentials,
++                history = historySnapshot,
++                userMessage = userText,
++                listener = object : AiProviderStreamListener {
++                    override fun onDelta(text: String) {
++                        answer.append(text)
++                        val partial = answer.toString()
++                        runOnUiThread {
++                            if (!isFinishing && !isDestroyed) {
++                                interpretationText.text = partial
++                            }
+                         }
+                     }
+-                }
+ 
+-                override fun onComplete() {
+-                    val fullAnswer = answer.toString().trim()
+-                    runOnUiThread {
+-                        activeAiCall = null
+-                        cancelAiButton.visibility = View.GONE
+-                        if (isFinishing || isDestroyed) return@runOnUiThread
+-                        if (fullAnswer.isBlank()) {
+-                            val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
+-                            interpretationText.text = message
+-                            lastSpeechText = message
+-                            speechOutput.speak(message)
+-                            return@runOnUiThread
++                    override fun onComplete() {
++                        val fullAnswer = answer.toString().trim()
++                        runOnUiThread {
++                            activeAiCall = null
++                            cancelAiButton.visibility = View.GONE
++                            if (isFinishing || isDestroyed) return@runOnUiThread
++                            if (fullAnswer.isBlank()) {
++                                val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
++                                interpretationText.text = message
++                                lastSpeechText = message
++                                speechOutput.speak(message)
++                                return@runOnUiThread
++                            }
++                            aiHistory += AiChatMessage("user", userText)
++                            aiHistory += AiChatMessage("assistant", fullAnswer)
++                            while (aiHistory.size > 12) aiHistory.removeAt(0)
++                            interpretationText.text = fullAnswer
++                            lastSpeechText = fullAnswer
++                            speechOutput.speak(fullAnswer)
++                            statusText.text = "Ответ получен через ${provider.displayName} · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
+                         }
+-                        aiHistory += AiChatMessage("user", userText)
+-                        aiHistory += AiChatMessage("assistant", fullAnswer)
+-                        while (aiHistory.size > 12) aiHistory.removeAt(0)
+-                        interpretationText.text = fullAnswer
+-                        lastSpeechText = fullAnswer
+-                        speechOutput.speak(fullAnswer)
+-                        statusText.text = "Ответ получен через OpenRouter · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
+                     }
+-                }
+ 
+-                override fun onError(message: String) {
+-                    runOnUiThread {
+-                        activeAiCall = null
+-                        cancelAiButton.visibility = View.GONE
+-                        if (isFinishing || isDestroyed) return@runOnUiThread
+-                        val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
+-                        interpretationText.text = "$message\n\n$fallback"
+-                        lastSpeechText = fallback
+-                        speechOutput.speak(fallback)
+-                        statusText.text = "OpenRouter недоступен. Автоматический повтор не выполнялся."
++                    override fun onError(message: String) {
++                        runOnUiThread {
++                            activeAiCall = null
++                            cancelAiButton.visibility = View.GONE
++                            if (isFinishing || isDestroyed) return@runOnUiThread
++                            val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
++                            interpretationText.text = "$message\n\n$fallback"
++                            lastSpeechText = fallback
++                            speechOutput.speak(fallback)
++                            statusText.text = "${provider.displayName} недоступен. Автоматический повтор и переключение не выполнялись."
++                        }
+                     }
+                 }
+-            }
+-        )
++            )
++        } catch (error: Exception) {
++            cancelAiButton.visibility = View.GONE
++            val message = error.message ?: "Не удалось запустить запрос к ${provider.displayName}."
++            interpretationText.text = message
++            lastSpeechText = message
++            speechOutput.speak(message)
++            statusText.text = "Ошибка запроса ${provider.displayName}."
++            null
++        }
+     }
+ 
+     private fun cancelAiRequest() {
+@@ -614,7 +629,7 @@ class VoiceLoopActivity : Activity() {
+             releaseRecognizer()
+         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
+         activeAiCall?.cancel()
+-        openRouterClient.shutdown()
++        aiProviderClient.shutdown()
+         worker.shutdown()
+         speechOutput.shutdown()
+ 
+diff --git a/app/src/main/java/com/bazassistant/app/ai/AiCredentialStore.kt b/app/src/main/java/com/bazassistant/app/ai/AiCredentialStore.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..3f685116baea560f32027c12277ec380fb856076
+--- /dev/null
++++ b/app/src/main/java/com/bazassistant/app/ai/AiCredentialStore.kt
+@@ -0,0 +1,159 @@
++package com.bazassistant.app.ai
++
++import android.content.Context
++import android.security.keystore.KeyGenParameterSpec
++import android.security.keystore.KeyProperties
++import android.util.Base64
++import org.json.JSONObject
++import java.nio.charset.StandardCharsets
++import java.security.KeyStore
++import javax.crypto.Cipher
++import javax.crypto.KeyGenerator
++import javax.crypto.SecretKey
++import javax.crypto.spec.GCMParameterSpec
++
++data class AiProviderCredentials(
++    val apiKey: String,
++    val accountId: String? = null
++)
++
++/**
++ * Each provider has its own Android Keystore AES-GCM key and encrypted preference value.
++ * Cloudflare's Account ID is stored inside the same encrypted payload as its API token.
++ */
++class AiCredentialStore(context: Context) {
++    private val appContext = context.applicationContext
++    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++
++    @Synchronized
++    fun save(provider: AiProvider, apiKey: String, accountId: String? = null) {
++        val normalizedKey = apiKey.trim()
++        require(normalizedKey.length >= 12) { "API-ключ выглядит слишком коротким." }
++        val normalizedAccount = accountId?.trim().orEmpty()
++        if (provider.requiresAccountId) {
++            require(ACCOUNT_ID.matches(normalizedAccount)) {
++                "Cloudflare Account ID должен содержать 32 шестнадцатеричных символа."
++            }
++        }
++        val payload = JSONObject()
++            .put("api_key", normalizedKey)
++            .put("account_id", normalizedAccount)
++            .toString()
++            .toByteArray(StandardCharsets.UTF_8)
++
++        val cipher = Cipher.getInstance(TRANSFORMATION)
++        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(provider))
++        val packed = cipher.iv + cipher.doFinal(payload)
++        val saved = prefs.edit()
++            .putString(prefKey(provider), Base64.encodeToString(packed, Base64.NO_WRAP))
++            .commit()
++        check(saved) { "Не удалось сохранить зашифрованные данные ${provider.displayName}." }
++    }
++
++    @Synchronized
++    fun read(provider: AiProvider): AiProviderCredentials? {
++        val encoded = prefs.getString(prefKey(provider), null)
++        if (encoded == null) {
++            return migrateLegacyOpenRouter(provider)
++        }
++        val packed = try {
++            Base64.decode(encoded, Base64.NO_WRAP)
++        } catch (_: Exception) {
++            clear(provider)
++            return null
++        }
++        if (packed.size <= IV_LENGTH + 16) {
++            clear(provider)
++            return null
++        }
++        val key = getExistingKey(provider) ?: run {
++            clearStoredValue(provider)
++            return null
++        }
++        return try {
++            val cipher = Cipher.getInstance(TRANSFORMATION)
++            cipher.init(
++                Cipher.DECRYPT_MODE,
++                key,
++                GCMParameterSpec(128, packed.copyOfRange(0, IV_LENGTH))
++            )
++            val json = JSONObject(
++                String(cipher.doFinal(packed.copyOfRange(IV_LENGTH, packed.size)), StandardCharsets.UTF_8)
++            )
++            val apiKey = json.optString("api_key").trim()
++            val accountId = json.optString("account_id").trim().ifBlank { null }
++            if (apiKey.length < 12 || (provider.requiresAccountId && (accountId == null || !ACCOUNT_ID.matches(accountId)))) {
++                clear(provider)
++                null
++            } else {
++                AiProviderCredentials(apiKey, accountId)
++            }
++        } catch (_: Exception) {
++            clearStoredValue(provider)
++            null
++        }
++    }
++
++    @Synchronized
++    fun clear(provider: AiProvider) {
++        clearStoredValue(provider)
++        try {
++            val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
++            val alias = keyAlias(provider)
++            if (store.containsAlias(alias)) store.deleteEntry(alias)
++        } catch (_: Exception) {
++            // Removing the encrypted preference is sufficient if Keystore cleanup fails.
++        }
++        if (provider == AiProvider.OPENROUTER) {
++            try { OpenRouterKeyStore(appContext).clearApiKey() } catch (_: Exception) { }
++        }
++    }
++
++    private fun migrateLegacyOpenRouter(provider: AiProvider): AiProviderCredentials? {
++        if (provider != AiProvider.OPENROUTER) return null
++        val oldKey = try { OpenRouterKeyStore(appContext).readApiKey() } catch (_: Exception) { null }
++        if (oldKey.isNullOrBlank()) return null
++        return try {
++            save(AiProvider.OPENROUTER, oldKey)
++            OpenRouterKeyStore(appContext).clearApiKey()
++            AiProviderCredentials(oldKey)
++        } catch (_: Exception) {
++            null
++        }
++    }
++
++    private fun clearStoredValue(provider: AiProvider) {
++        prefs.edit().remove(prefKey(provider)).commit()
++    }
++
++    private fun getExistingKey(provider: AiProvider): SecretKey? {
++        val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
++        return store.getKey(keyAlias(provider), null) as? SecretKey
++    }
++
++    private fun getOrCreateKey(provider: AiProvider): SecretKey {
++        getExistingKey(provider)?.let { return it }
++        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
++        val spec = KeyGenParameterSpec.Builder(
++            keyAlias(provider),
++            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
++        )
++            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
++            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
++            .setRandomizedEncryptionRequired(true)
++            .build()
++        generator.init(spec)
++        return generator.generateKey()
++    }
++
++    private fun prefKey(provider: AiProvider) = "encrypted_${provider.id}_credentials"
++    private fun keyAlias(provider: AiProvider) = "baz_ai_${provider.id}_credentials_aes"
++
++    private companion object {
++        const val PREFS = "baz_ai_provider_credentials"
++        const val ANDROID_KEY_STORE = "AndroidKeyStore"
++        const val TRANSFORMATION = "AES/GCM/NoPadding"
++        const val IV_LENGTH = 12
++        val ACCOUNT_ID = Regex("(?i)^[0-9a-f]{32}$")
++    }
++}
+diff --git a/app/src/main/java/com/bazassistant/app/ai/AiPrivacy.kt b/app/src/main/java/com/bazassistant/app/ai/AiPrivacy.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..63f0d5b5cbb7efc5604705f8dcb425794f0fd172
+--- /dev/null
++++ b/app/src/main/java/com/bazassistant/app/ai/AiPrivacy.kt
+@@ -0,0 +1,29 @@
++package com.bazassistant.app.ai
++
++import android.content.Context
++
++/** Explicit, revocable consent for sending recognized text (never microphone audio) to a cloud model. */
++object AiPrivacy {
++    private const val PREFS = "baz_openrouter_privacy"
++    private const val KEY_ALLOW_CLOUD_TEXT = "allow_cloud_text"
++
++    private val secretPatterns = listOf(
++        Regex("(?i)sk-or-v1-[A-Za-z0-9_-]{10,}"),
++        Regex("(?i)\\bgsk_[A-Za-z0-9_-]{20,}\\b"),
++        Regex("(?i)\\bAIza[0-9A-Za-z_-]{30,}\\b"),
++        Regex("(?i)\\b(api[- ]?ключ|api[- ]?key|пароль|токен|token|секретный ключ|secret)\\b\\s*[:=]\\s*\\S+"),
++        Regex("(?i)\\b(номер карты|банковский сч[её]т|cvv|cvc|паспорт|снилс)\\b"),
++        Regex("(?i)\\b(диагноз|болезнь|лекарств|медицин|результат анализов|симптомы)\\b")
++    )
++
++    fun isCloudTextAllowed(context: Context): Boolean = context.applicationContext
++        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++        .getBoolean(KEY_ALLOW_CLOUD_TEXT, false)
++
++    fun setCloudTextAllowed(context: Context, allowed: Boolean) {
++        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .edit().putBoolean(KEY_ALLOW_CLOUD_TEXT, allowed).apply()
++    }
++
++    fun looksSensitive(text: String): Boolean = secretPatterns.any { it.containsMatchIn(text) }
++}
+diff --git a/app/src/main/java/com/bazassistant/app/ai/AiProvider.kt b/app/src/main/java/com/bazassistant/app/ai/AiProvider.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..927bfaeaf9a55100cdd9a86b2d979027d6c14242
+--- /dev/null
++++ b/app/src/main/java/com/bazassistant/app/ai/AiProvider.kt
+@@ -0,0 +1,72 @@
++package com.bazassistant.app.ai
++
++/** Cloud text providers supported by BAZ. No provider is selected as an automatic fallback. */
++enum class AiProvider(
++    val id: String,
++    val displayName: String,
++    val defaultModel: String,
++    val models: List<String>,
++    val requiresAccountId: Boolean = false
++) {
++    GROQ(
++        id = "groq",
++        displayName = "Groq",
++        defaultModel = "openai/gpt-oss-20b",
++        models = listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b")
++    ),
++    GEMINI(
++        id = "gemini",
++        displayName = "Google Gemini",
++        defaultModel = "gemini-3.8-flash",
++        models = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")
++    ),
++    CLOUDFLARE(
++        id = "cloudflare",
++        displayName = "Cloudflare Workers AI",
++        defaultModel = "@cf/zai-org/glm-4.7-flash",
++        models = listOf("@cf/zai-org/glm-4.7-flash", "@cf/moonshotai/kimi-k2.6"),
++        requiresAccountId = true
++    ),
++    OPENROUTER(
++        id = "openrouter",
++        displayName = "OpenRouter",
++        defaultModel = "openrouter/free",
++        models = listOf("openrouter/free")
++    );
++
++    companion object {
++        fun fromId(value: String?): AiProvider =
++            values().firstOrNull { it.id == value } ?: GROQ
++    }
++}
++
++data class AiProviderSelection(
++    val provider: AiProvider,
++    val model: String
++)
++
++object AiProviderSettings {
++    private const val PREFS = "baz_ai_provider_settings"
++    private const val KEY_PROVIDER = "selected_provider"
++
++    fun selection(context: android.content.Context): AiProviderSelection {
++        val prefs = context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
++        val provider = AiProvider.fromId(prefs.getString(KEY_PROVIDER, AiProvider.GROQ.id))
++        val model = prefs.getString(modelKey(provider), null)
++            ?.takeIf { it in provider.models } ?: provider.defaultModel
++        return AiProviderSelection(provider, model)
++    }
++
++    fun setProvider(context: android.content.Context, provider: AiProvider) {
++        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
++            .edit().putString(KEY_PROVIDER, provider.id).apply()
++    }
++
++    fun setModel(context: android.content.Context, provider: AiProvider, model: String) {
++        require(model in provider.models) { "Неизвестная модель для ${provider.displayName}." }
++        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
++            .edit().putString(modelKey(provider), model).apply()
++    }
++
++    private fun modelKey(provider: AiProvider) = "model_${provider.id}"
++}
+diff --git a/app/src/main/java/com/bazassistant/app/ai/AiProviderClient.kt b/app/src/main/java/com/bazassistant/app/ai/AiProviderClient.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..bddbc0ec0022b5e5cba2323e270d1144ba5393b3
+--- /dev/null
++++ b/app/src/main/java/com/bazassistant/app/ai/AiProviderClient.kt
+@@ -0,0 +1,188 @@
++package com.bazassistant.app.ai
++
++import okhttp3.Call
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.toRequestBody
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.IOException
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++
++data class AiChatMessage(val role: String, val content: String)
++
++interface AiProviderStreamListener {
++    fun onDelta(text: String)
++    fun onComplete()
++    fun onError(message: String)
++}
++
++/**
++ * Common OpenAI-compatible streaming transport for Groq, Gemini, Cloudflare Workers AI,
++ * and the existing OpenRouter route. Requests are never retried or silently rerouted.
++ */
++class AiProviderClient {
++    private val executor = Executors.newCachedThreadPool()
++    private val http = OkHttpClient.Builder()
++        .connectTimeout(15, TimeUnit.SECONDS)
++        .writeTimeout(20, TimeUnit.SECONDS)
++        .readTimeout(60, TimeUnit.SECONDS)
++        .callTimeout(90, TimeUnit.SECONDS)
++        .retryOnConnectionFailure(false)
++        .build()
++
++    fun stream(
++        provider: AiProvider,
++        model: String,
++        credentials: AiProviderCredentials,
++        history: List<AiChatMessage>,
++        userMessage: String,
++        listener: AiProviderStreamListener
++    ): Call {
++        require(model in provider.models) { "Выбранная модель не поддерживается настройками BAZ." }
++        if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
++            throw IllegalArgumentException("Для Cloudflare нужен Account ID.")
++        }
++
++        val messages = JSONArray()
++        messages.put(
++            JSONObject()
++                .put("role", "system")
++                .put(
++                    "content",
++                    "Ты — голосовой помощник БАЗ. Отвечай естественно и кратко на русском языке, обычно 1–3 предложения. " +
++                        "Не используй Markdown, таблицы и длинные вступления. Не утверждай, что выполнил системное действие: " +
++                        "ты не управляешь Android напрямую. Не проси пароли, API-ключи, финансовые, медицинские и другие " +
++                        "секретные данные. Если запрос требует действия на телефоне, объясни, что пока можешь только подсказать. " +
++                        "Telegram-сообщения и личные данные тебе не передаются."
++                )
++        )
++        history.takeLast(12).forEach { item ->
++            if (item.role == "user" || item.role == "assistant") {
++                messages.put(JSONObject().put("role", item.role).put("content", item.content))
++            }
++        }
++        messages.put(JSONObject().put("role", "user").put("content", userMessage))
++
++        val payload = JSONObject()
++            .put("model", model)
++            .put("stream", true)
++            .put("temperature", 0.65)
++            .put("max_tokens", 512)
++            .put("messages", messages)
++
++        val endpoint = when (provider) {
++            AiProvider.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
++            AiProvider.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
++            AiProvider.CLOUDFLARE ->
++                "https://api.cloudflare.com/client/v4/accounts/${credentials.accountId}/ai/v1/chat/completions"
++            AiProvider.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
++        }
++
++        val requestBuilder = Request.Builder()
++            .url(endpoint)
++            .header("Authorization", "Bearer ${credentials.apiKey}")
++            .header("Content-Type", "application/json")
++            .header("Accept", "text/event-stream")
++            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
++
++        if (provider == AiProvider.OPENROUTER) {
++            requestBuilder
++                .header("HTTP-Referer", "https://github.com/govsarsen-cmd/BAZ-AI")
++                .header("X-Title", "BAZ AI")
++        }
++
++        val call = http.newCall(requestBuilder.build())
++        executor.execute {
++            try {
++                call.execute().use { response ->
++                    if (!response.isSuccessful) {
++                        throw IOException(httpError(provider, response.code, response.header("Retry-After")))
++                    }
++                    val source = response.body?.source()
++                        ?: throw IOException("${provider.displayName} вернул пустой ответ.")
++                    var receivedText = false
++                    while (!call.isCanceled()) {
++                        val line = source.readUtf8Line() ?: break
++                        if (!line.startsWith("data:")) continue
++                        val data = line.removePrefix("data:").trim()
++                        if (data.isEmpty()) continue
++                        if (data == "[DONE]") break
++                        val json = try {
++                            JSONObject(data)
++                        } catch (_: Exception) {
++                            continue
++                        }
++                        if (json.has("error")) {
++                            throw IOException("${provider.displayName} сообщил об ошибке потока.")
++                        }
++                        val delta = json.optJSONArray("choices")?.optJSONObject(0)
++                            ?.optJSONObject("delta") ?: continue
++                        val content = extractContent(delta.opt("content"))
++                        if (content.isNotEmpty()) {
++                            receivedText = true
++                            listener.onDelta(content)
++                        }
++                    }
++                    if (call.isCanceled()) return@execute
++                    if (!receivedText) throw IOException("${provider.displayName} не прислал текстовый ответ.")
++                }
++                if (!call.isCanceled()) listener.onComplete()
++            } catch (error: Exception) {
++                if (!call.isCanceled()) {
++                    val message = when (error) {
++                        is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
++                            friendlyError(provider, error)
++                        else -> error.message ?: friendlyError(provider, error)
++                    }
++                    listener.onError(message)
++                }
++            }
++        }
++        return call
++    }
++
++    fun shutdown() {
++        executor.shutdownNow()
++        http.dispatcher.cancelAll()
++        http.connectionPool.evictAll()
++    }
++
++    private fun extractContent(value: Any?): String {
++        if (value is String) return value
++        if (value is JSONArray) {
++            val result = StringBuilder()
++            for (index in 0 until value.length()) {
++                val item = value.optJSONObject(index) ?: continue
++                if (item.optString("type") == "text") result.append(item.optString("text"))
++            }
++            return result.toString()
++        }
++        return ""
++    }
++
++    private fun httpError(provider: AiProvider, code: Int, retryAfter: String?): String {
++        val name = provider.displayName
++        return when (code) {
++            400 -> "$name отклонил запрос (HTTP 400). Проверь выбранную модель и формат запроса."
++            401, 403 -> "$name отклонил ключ или доступ (HTTP $code). Проверь учётные данные и разрешения."
++            404 -> "$name не нашёл endpoint или модель (HTTP 404). Проверь модель."
++            402 -> "$name требует оплату или доступный баланс (HTTP 402)."
++            429 -> {
++                val wait = retryAfter?.takeIf { it.isNotBlank() }
++                if (wait != null) "$name ограничил частоту запросов (HTTP 429). Retry-After: $wait. Автоповтора не будет."
++                else "$name ограничил частоту запросов (HTTP 429). Подожди и повтори вручную."
++            }
++            in 500..599 -> "$name временно недоступен (HTTP $code). Автоматический повтор отключён."
++            else -> "$name вернул HTTP $code."
++        }
++    }
++
++    private fun friendlyError(provider: AiProvider, error: Exception): String = when (error) {
++        is java.net.SocketTimeoutException -> "Истекло время ожидания ответа ${provider.displayName}."
++        is java.net.UnknownHostException -> "Нет соединения с интернетом или не найден сервер ${provider.displayName}."
++        else -> "Не удалось выполнить запрос к ${provider.displayName}."
++    }
++}
+diff --git a/app/src/main/java/com/bazassistant/app/ai/AiSettingsActivity.kt b/app/src/main/java/com/bazassistant/app/ai/AiSettingsActivity.kt
+index fd1491f8d764955b6bd62bf9afe6f37be32d6802..c61d0c18016f29321b2d8f05dc436b93ad8e2ca9 100644
+--- a/app/src/main/java/com/bazassistant/app/ai/AiSettingsActivity.kt
++++ b/app/src/main/java/com/bazassistant/app/ai/AiSettingsActivity.kt
+@@ -3,115 +3,254 @@ package com.bazassistant.app.ai
+ import android.app.Activity
+ import android.os.Bundle
+ import android.text.InputType
++import android.view.View
+ import android.view.ViewGroup
++import android.widget.AdapterView
++import android.widget.ArrayAdapter
+ import android.widget.Button
+ import android.widget.CheckBox
+ import android.widget.EditText
+ import android.widget.LinearLayout
+ import android.widget.ScrollView
++import android.widget.Spinner
+ import android.widget.TextView
+ import okhttp3.Call
+ 
+ class AiSettingsActivity : Activity() {
+-    private lateinit var keyStore: OpenRouterKeyStore
+-    private lateinit var client: OpenRouterClient
++    private lateinit var credentialStore: AiCredentialStore
++    private lateinit var client: AiProviderClient
++    private lateinit var providerSpinner: Spinner
++    private lateinit var modelSpinner: Spinner
++    private lateinit var keyInput: EditText
++    private lateinit var accountIdInput: EditText
++    private lateinit var accountIdLabel: TextView
+     private lateinit var status: TextView
+     private var testCall: Call? = null
++    private var updatingModels = false
++    private var selectedProvider: AiProvider = AiProvider.GROQ
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+-        keyStore = OpenRouterKeyStore(this)
+-        client = OpenRouterClient()
+-        title = "BAZ · Настройки ИИ"
++        credentialStore = AiCredentialStore(this)
++        client = AiProviderClient()
++        title = "BAZ · Провайдеры ИИ"
+ 
+         val root = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+             setPadding(dp(20), dp(22), dp(20), dp(24))
+         }
+-        root.addView(text("OPENROUTER · STAGE 6", 13f, true))
+-        root.addView(text("Ключ API", 20f, true, 16))
+-        root.addView(text("Создай ключ в openrouter.ai/keys и вставь его сюда. Он будет зашифрован ключом Android Keystore и не попадёт в исходники или журналы.", 14f, false, 8))
+ 
+-        val cloudConsent = CheckBox(this).apply {
+-            text = "Разрешаю отправлять в OpenRouter распознанный текст моих несекретных вопросов и ограниченный контекст разговора. Аудио, API-ключи и Telegram-уведомления не отправляются. Согласие можно отключить здесь."
+-            isChecked = OpenRouterPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
+-            setOnCheckedChangeListener { _, checked ->
+-                OpenRouterPrivacy.setCloudTextAllowed(this@AiSettingsActivity, checked)
+-            }
+-        }
+-        root.addView(cloudConsent, params(8))
++        root.addView(text("BAZ AI · MULTI-PROVIDER", 13f, true))
++        root.addView(text("Провайдер", 18f, true, 16))
++        providerSpinner = Spinner(this)
++        providerSpinner.adapter = ArrayAdapter(
++            this,
++            android.R.layout.simple_spinner_item,
++            AiProvider.values().map { it.displayName }
++        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
++        root.addView(providerSpinner, params(6))
++
++        root.addView(text("Модель", 18f, true, 14))
++        modelSpinner = Spinner(this)
++        root.addView(modelSpinner, params(6))
++
++        root.addView(text(
++            "API-ключ каждого провайдера хранится отдельно и шифруется AES-GCM ключом Android Keystore. " +
++                "Ключи не записываются в исходники и журналы.",
++            13f, false, 12
++        ))
+ 
+-        val keyInput = EditText(this).apply {
+-            hint = "sk-or-v1-…"
+-            setSingleLine(true)
++        keyInput = EditText(this).apply {
++            hint = "Вставь API-ключ"
++            singleLine = true
+             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+         }
+         root.addView(keyInput, params(8))
+ 
+-        root.addView(makeButton("СОХРАНИТЬ КЛЮЧ") {
+-            try {
+-                keyStore.saveApiKey(keyInput.text?.toString().orEmpty())
+-                keyInput.text?.clear()
+-                status.text = "Ключ сохранён в Android Keystore. Значение не отображается."
+-                updateQuota(status)
+-            } catch (error: Exception) {
+-                status.text = error.message ?: "Не удалось сохранить ключ."
++        accountIdLabel = text("Cloudflare Account ID", 14f, true, 8)
++        root.addView(accountIdLabel)
++        accountIdInput = EditText(this).apply {
++            hint = "32 символа из Cloudflare Dashboard"
++            singleLine = true
++            inputType = InputType.TYPE_CLASS_TEXT
++        }
++        root.addView(accountIdInput, params(4))
++
++        val cloudConsent = CheckBox(this).apply {
++            text = "Разрешаю отправлять выбранному облачному ИИ только распознанный текст моих несекретных вопросов и ограниченную историю диалога (до 12 сообщений). Аудио, локальные команды, Telegram-уведомления и API-ключи не отправляются. Согласие можно отключить здесь."
++            isChecked = AiPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
++            setOnCheckedChangeListener { _, checked ->
++                AiPrivacy.setCloudTextAllowed(this@AiSettingsActivity, checked)
+             }
++        }
++        root.addView(cloudConsent, params(12))
++
++        root.addView(makeButton("СОХРАНИТЬ ДАННЫЕ ПРОВАЙДЕРА") {
++            saveCredentials()
+         }, params(10))
+ 
+-        root.addView(makeButton("ПРОВЕРИТЬ OPENROUTER · 1 ЗАПРОС") {
++        root.addView(makeButton("ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ · 1 ЗАПРОС") {
+             testConnection()
+         }, params(8))
+ 
+-        root.addView(makeButton("УДАЛИТЬ СОХРАНЁННЫЙ КЛЮЧ") {
++        root.addView(makeButton("УДАЛИТЬ ДАННЫЕ ЭТОГО ПРОВАЙДЕРА") {
+             testCall?.cancel()
+             testCall = null
+-            keyStore.clearApiKey()
+-            status.text = "Ключ удалён."
+-            updateQuota(status)
++            credentialStore.clear(selectedProvider)
++            keyInput.text?.clear()
++            accountIdInput.text?.clear()
++            status.text = "Данные ${selectedProvider.displayName} удалены."
++            updateCredentialStatus()
+         }, params(8))
+ 
+-        status = text("Ключ ещё не проверялся.", 14f, false, 16)
++        status = text("Выбери провайдера и сохрани его API-ключ.", 14f, false, 16)
+         root.addView(status)
+-        root.addView(text("Маршрут: openrouter/free. Бесплатные модели могут быть перегружены и иметь отдельные ограничения. BAZ использует локальный мягкий предел 45 запросов в сутки и 20 в минуту. Неудачные отправленные запросы тоже расходуют квоту.", 12f, false, 16))
+-        root.addView(text("В облако отправляется только распознанный текст текущего вопроса и ограниченный контекст диалога после твоего согласия. Аудио, ключи и Telegram-уведомления не отправляются. Очевидные секреты и медицинские/платёжные сведения блокируются локальным фильтром.", 12f, false, 10))
++        root.addView(text(
++            "Groq: api.groq.com · Gemini: generativelanguage.googleapis.com · " +
++                "Cloudflare: Workers AI (нужны Account ID и токен с разрешениями Workers AI Read/Edit) · " +
++                "OpenRouter оставлен для совместимости. BAZ не переключает провайдера автоматически.",
++            12f, false, 14
++        ))
+         root.addView(makeButton("ЗАКРЫТЬ") { finish() }, params(12))
++
++        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
++            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
++
++            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
++                val provider = AiProvider.values().getOrElse(position) { AiProvider.GROQ }
++                if (provider == selectedProvider) return
++                testCall?.cancel()
++                testCall = null
++                selectedProvider = provider
++                AiProviderSettings.setProvider(this@AiSettingsActivity, provider)
++                updateModels(provider)
++                loadCredentialHints(provider)
++                updateCredentialStatus()
++            }
++        }
++
++        modelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
++            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
++
++            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
++                if (updatingModels) return
++                val model = selectedProvider.models.getOrNull(position) ?: return
++                AiProviderSettings.setModel(this@AiSettingsActivity, selectedProvider, model)
++            }
++        }
++
++        val initial = AiProviderSettings.selection(this)
++        selectedProvider = initial.provider
++        providerSpinner.setSelection(AiProvider.values().indexOf(initial.provider), false)
++        updateModels(initial.provider, initial.model)
++        loadCredentialHints(initial.provider)
+         setContentView(ScrollView(this).apply { addView(root) })
+-        updateQuota(status)
++        updateCredentialStatus()
++    }
++
++    private fun updateModels(provider: AiProvider, preferredModel: String? = null) {
++        updatingModels = true
++        modelSpinner.adapter = ArrayAdapter(
++            this,
++            android.R.layout.simple_spinner_item,
++            provider.models
++        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
++        val model = preferredModel?.takeIf { it in provider.models }
++            ?: AiProviderSettings.selection(this).takeIf { it.provider == provider }?.model
++            ?: provider.defaultModel
++        modelSpinner.setSelection(provider.models.indexOf(model).coerceAtLeast(0), false)
++        updatingModels = false
++    }
++
++    private fun loadCredentialHints(provider: AiProvider) {
++        keyInput.text?.clear()
++        keyInput.hint = if (credentialStore.read(provider) != null) {
++            "Ключ уже сохранён · введи новый для замены"
++        } else {
++            "Вставь API-ключ ${provider.displayName}"
++        }
++        val needsAccount = provider.requiresAccountId
++        accountIdLabel.visibility = if (needsAccount) View.VISIBLE else View.GONE
++        accountIdInput.visibility = if (needsAccount) View.VISIBLE else View.GONE
++        accountIdInput.text?.clear()
++        if (needsAccount) {
++            accountIdInput.setText(credentialStore.read(provider)?.accountId.orEmpty())
++        }
++    }
++
++    private fun saveCredentials() {
++        val existing = credentialStore.read(selectedProvider)
++        val key = keyInput.text?.toString()?.trim().orEmpty().ifBlank { existing?.apiKey.orEmpty() }
++        val accountId = if (selectedProvider.requiresAccountId) {
++            accountIdInput.text?.toString()?.trim().orEmpty().ifBlank { existing?.accountId.orEmpty() }
++        } else null
++
++        try {
++            credentialStore.save(selectedProvider, key, accountId)
++            keyInput.text?.clear()
++            keyInput.hint = "Ключ сохранён · введи новый для замены"
++            status.text = "Данные ${selectedProvider.displayName} сохранены в зашифрованном виде."
++            updateCredentialStatus()
++        } catch (error: Exception) {
++            status.text = error.message ?: "Не удалось сохранить данные провайдера."
++        }
+     }
+ 
+     private fun testConnection() {
+-        val key = try { keyStore.readApiKey() } catch (_: Exception) { null }
+-        if (key.isNullOrBlank()) {
+-            status.text = "Сначала сохрани API-ключ."
++        val credentials = credentialStore.read(selectedProvider)
++        if (credentials == null) {
++            status.text = "Сначала сохрани API-ключ ${selectedProvider.displayName}."
+             return
+         }
+-        testCall?.cancel()
++        val selection = AiProviderSettings.selection(this)
+         val quota = OpenRouterQuota.reserve(this)
+         if (!quota.allowed) {
+             status.text = quota.message
+             return
+         }
++        testCall?.cancel()
+         val answer = StringBuilder()
+-        status.text = "Проверяю подключение… ${quota.usedToday}/${quota.dailyLimit} запросов сегодня."
+-        testCall = client.stream(key, emptyList(), "Ответь одной короткой фразой: подключение BAZ работает.", object : OpenRouterStreamListener {
+-            override fun onDelta(text: String) {
+-                answer.append(text)
+-                runOnUiThread { status.text = answer.toString() }
+-            }
+-            override fun onComplete() {
+-                runOnUiThread {
+-                    status.text = "Подключение работает. Ответ: ${answer.toString().trim()}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
+-                    testCall = null
+-                }
+-            }
+-            override fun onError(message: String) {
+-                runOnUiThread {
+-                    status.text = "$message\nЗапрос не повторялся автоматически."
+-                    testCall = null
++        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня…"
++        testCall = try {
++            client.stream(
++                provider = selectedProvider,
++                model = selection.model,
++                credentials = credentials,
++                history = emptyList(),
++                userMessage = "Ответь одной короткой фразой: подключение BAZ работает.",
++                listener = object : AiProviderStreamListener {
++                    override fun onDelta(text: String) {
++                        answer.append(text)
++                        runOnUiThread { if (!isFinishing && !isDestroyed) status.text = answer.toString() }
++                    }
++
++                    override fun onComplete() {
++                        runOnUiThread {
++                            if (isFinishing || isDestroyed) return@runOnUiThread
++                            status.text = "Подключение ${selectedProvider.displayName} работает. Ответ: ${answer.toString().trim()}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
++                            testCall = null
++                        }
++                    }
++
++                    override fun onError(message: String) {
++                        runOnUiThread {
++                            if (isFinishing || isDestroyed) return@runOnUiThread
++                            status.text = "$message\nАвтоматический повтор не выполнялся."
++                            testCall = null
++                        }
++                    }
+                 }
+-            }
+-        })
++            )
++        } catch (error: Exception) {
++            status.text = error.message ?: "Не удалось начать проверку подключения."
++            null
++        }
++    }
++
++    private fun updateCredentialStatus() {
++        val saved = credentialStore.read(selectedProvider) != null
++        val quota = OpenRouterQuota.status(this)
++        status.text = "Провайдер: ${selectedProvider.displayName}\nУчётные данные: ${if (saved) "сохранены" else "не заданы"}\nЛимит BAZ: $quota"
+     }
+ 
+     override fun onDestroy() {
+@@ -120,11 +259,6 @@ class AiSettingsActivity : Activity() {
+         super.onDestroy()
+     }
+ 
+-    private fun updateQuota(view: TextView) {
+-        val keyPresent = try { !keyStore.readApiKey().isNullOrBlank() } catch (_: Exception) { false }
+-        view.text = "API-ключ: ${if (keyPresent) "сохранён" else "не задан"}\n${OpenRouterQuota.status(this)}"
+-    }
+-
+     private fun makeButton(label: String, action: () -> Unit): Button = Button(this).apply {
+         text = label
+         isAllCaps = false
+@@ -145,4 +279,4 @@ class AiSettingsActivity : Activity() {
+     ).apply { topMargin = dp(top) }
+ 
+     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/bazassistant/app/ai/OpenRouterClient.kt b/app/src/main/java/com/bazassistant/app/ai/OpenRouterClient.kt
+index f0b15f7654f4630b362fc4146e50087117e4aff2..12849c2741a33680f38074beed8495e4207d690c 100644
+--- a/app/src/main/java/com/bazassistant/app/ai/OpenRouterClient.kt
++++ b/app/src/main/java/com/bazassistant/app/ai/OpenRouterClient.kt
+@@ -11,8 +11,6 @@ import java.io.IOException
+ import java.util.concurrent.Executors
+ import java.util.concurrent.TimeUnit
+ 
+- data class AiChatMessage(val role: String, val content: String)
+-
+ interface OpenRouterStreamListener {
+     fun onDelta(text: String)
+     fun onComplete()

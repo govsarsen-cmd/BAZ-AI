@@ -11,8 +11,6 @@ import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
- data class AiChatMessage(val role: String, val content: String)
-
 interface OpenRouterStreamListener {
     fun onDelta(text: String)
     fun onComplete()

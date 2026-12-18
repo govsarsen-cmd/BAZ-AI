@@ -55,6 +55,6 @@
             <activity
             android:name=".ai.AiSettingsActivity"
             android:exported="false"
-            android:label="BAZ AI · OpenRouter" />
+            android:label="BAZ AI · Провайдеры ИИ" />
     </application>
 </manifest>

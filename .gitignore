@@ -7,3 +7,6 @@ local.properties
 **/.env
 /models/gigaam-v4-ctc-e2e/model.int8.onnx
 .stage5-backup/
+.stage2-backup/
+.stage4-backup/
+.stage6-backup/

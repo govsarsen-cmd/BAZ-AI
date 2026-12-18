@@ -34,18 +34,19 @@ import com.bazassistant.app.commands.LocalCommandEngine
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiSettingsActivity
-import com.bazassistant.app.ai.OpenRouterClient
-import com.bazassistant.app.ai.OpenRouterKeyStore
+import com.bazassistant.app.ai.AiCredentialStore
+import com.bazassistant.app.ai.AiProviderClient
+import com.bazassistant.app.ai.AiProviderSettings
 import com.bazassistant.app.ai.OpenRouterQuota
-import com.bazassistant.app.ai.OpenRouterPrivacy
-import com.bazassistant.app.ai.OpenRouterStreamListener
+import com.bazassistant.app.ai.AiPrivacy
+import com.bazassistant.app.ai.AiProviderStreamListener
 import okhttp3.Call
 import android.view.View
 
 /**
  * Stage 4: button-activated local voice loop.
- * AudioRecord -> Silero VAD -> GigaAM-v4 -> text normalization -> local intent preview.
- * Audio is processed in RAM only; no audio file is written and no network request is made.
+ * AudioRecord -> Silero VAD -> GigaAM-v4 -> text normalization -> local intent routing.
+ * Audio is processed in RAM only; optional cloud requests receive recognized text, never audio.
  */
 class VoiceLoopActivity : Activity() {
     companion object {
@@ -78,9 +79,9 @@ class VoiceLoopActivity : Activity() {
     private lateinit var commandEngine: LocalCommandEngine // BAZ_STAGE5_COMMAND_ENGINE
     private lateinit var speechOutput: AndroidSpeechOutput
     private var lastSpeechText: String = ""
-    // BAZ_STAGE6_OPENROUTER
-    private lateinit var openRouterKeyStore: OpenRouterKeyStore
-    private lateinit var openRouterClient: OpenRouterClient
+    // BAZ_STAGE6_MULTIPROVIDER
+    private lateinit var aiCredentialStore: AiCredentialStore
+    private lateinit var aiProviderClient: AiProviderClient
     private var activeAiCall: Call? = null
     private val aiHistory = mutableListOf<AiChatMessage>()
     private lateinit var cancelAiButton: Button
@@ -89,9 +90,9 @@ class VoiceLoopActivity : Activity() {
         super.onCreate(savedInstanceState)
         commandEngine = LocalCommandEngine(this)
         speechOutput = AndroidSpeechOutput(this)
-        openRouterKeyStore = OpenRouterKeyStore(this)
-        openRouterClient = OpenRouterClient()
-        title = "BAZ · Stage 5"
+        aiCredentialStore = AiCredentialStore(this)
+        aiProviderClient = AiProviderClient(this)
+        title = "BAZ · Stage 6"
         buildScreen()
         refreshFiles()
     }
@@ -102,12 +103,12 @@ class VoiceLoopActivity : Activity() {
             setPadding(dp(20), dp(22), dp(20), dp(28))
             setBackgroundColor(0xFFF4F7FB.toInt())
         }
-        root.addView(makeText("BAZ · STAGE 5", 13f, 0xFF3769B4.toInt(), true))
+        root.addView(makeText("BAZ · STAGE 6", 13f, 0xFF3769B4.toInt(), true))
         root.addView(makeText("Кнопочный Voice Loop", 26f, 0xFF142238.toInt(), true, 6))
         root.addView(makeText(
-            "Нажми кнопку, произнеси команду и замолчи. Silero VAD завершит фразу после паузы, " +
-                "GigaAM-v4 распознает её офлайн, Local Command Engine выполнит разрешённую команду, " +
-                "а BAZ ответит голосом. Аудио остаётся в RAM, сеть не используется.",
+            "Нажми кнопку, произнеси команду и замолчи. Сначала BAZ проверит локальные команды; " +
+                "только если команда не распознана, после отдельного согласия может отправить в выбранный облачный ИИ " +
+                "распознанный текст и ограниченную историю. Аудио остаётся в RAM.",
             14f, 0xFF485970.toInt(), false, 10
         ))
 
@@ -122,7 +123,7 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeButton("ПОВТОРИТЬ ОТВЕТ") {
             if (lastSpeechText.isNotBlank()) speechOutput.speak(lastSpeechText)
         }, topParams(8))
-        root.addView(makeButton("НАСТРОЙКИ ИИ · OPENROUTER") {
+        root.addView(makeButton("НАСТРОЙКИ ИИ · ПРОВАЙДЕРЫ") {
             startActivity(Intent(this, AiSettingsActivity::class.java))
         }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
@@ -486,7 +487,7 @@ class VoiceLoopActivity : Activity() {
         activeAiCall = null
         if (!::cancelAiButton.isInitialized) return
 
-        if (OpenRouterPrivacy.looksSensitive(userText)) {
+        if (AiPrivacy.looksSensitive(userText)) {
             cancelAiButton.visibility = View.GONE
             val message = "Похоже, в запросе есть пароль, ключ, платёжные или медицинские данные. Я не отправил его в облако. Удали личные сведения и повтори вопрос."
             interpretationText.text = message
@@ -496,7 +497,7 @@ class VoiceLoopActivity : Activity() {
             return
         }
 
-        if (!OpenRouterPrivacy.isCloudTextAllowed(this)) {
+        if (!AiPrivacy.isCloudTextAllowed(this)) {
             cancelAiButton.visibility = View.GONE
             val message = "Облачный ИИ отключён настройкой приватности. Открой настройки ИИ и отдельно разреши отправку текста несекретных вопросов."
             interpretationText.text = message
@@ -506,18 +507,20 @@ class VoiceLoopActivity : Activity() {
             return
         }
 
-        val apiKey = try {
-            openRouterKeyStore.readApiKey()
+        val selection = AiProviderSettings.selection(this)
+        val provider = selection.provider
+        val credentials = try {
+            aiCredentialStore.read(provider)
         } catch (_: Exception) {
             null
         }
-        if (apiKey.isNullOrBlank()) {
+        if (credentials == null) {
             cancelAiButton.visibility = View.GONE
-            val message = "Для разговорного режима добавь API-ключ OpenRouter в настройках ИИ. Локальные команды работают без него."
+            val message = "Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него."
             interpretationText.text = message
             lastSpeechText = message
             speechOutput.speak(message)
-            statusText.text = "Нет API-ключа OpenRouter. Открой настройки ИИ."
+            statusText.text = "Нет учётных данных ${provider.displayName}. Открой настройки ИИ."
             return
         }
 
@@ -533,63 +536,75 @@ class VoiceLoopActivity : Activity() {
         }
 
         val answer = StringBuilder()
-        val historySnapshot = aiHistory.toList()
+        val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
-        interpretationText.text = "BAZ подключается к OpenRouter…"
-        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Повторов автоматически нет."
+        interpretationText.text = "BAZ подключается к ${provider.displayName}…"
+        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Автоматических повторов и переключения провайдера нет."
 
-        activeAiCall = openRouterClient.stream(
-            apiKey = apiKey,
-            history = historySnapshot,
-            userMessage = userText,
-            listener = object : OpenRouterStreamListener {
-                override fun onDelta(text: String) {
-                    answer.append(text)
-                    val partial = answer.toString()
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            interpretationText.text = partial
+        activeAiCall = try {
+            aiProviderClient.stream(
+                provider = provider,
+                model = selection.model,
+                credentials = credentials,
+                history = historySnapshot,
+                userMessage = userText,
+                listener = object : AiProviderStreamListener {
+                    override fun onDelta(text: String) {
+                        answer.append(text)
+                        val partial = answer.toString()
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                interpretationText.text = partial
+                            }
+                        }
+                    }
+
+                    override fun onComplete() {
+                        val fullAnswer = answer.toString().trim()
+                        runOnUiThread {
+                            activeAiCall = null
+                            cancelAiButton.visibility = View.GONE
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (fullAnswer.isBlank()) {
+                                val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
+                                interpretationText.text = message
+                                lastSpeechText = message
+                                speechOutput.speak(message)
+                                return@runOnUiThread
+                            }
+                            aiHistory += AiChatMessage("user", userText)
+                            aiHistory += AiChatMessage("assistant", fullAnswer)
+                            while (aiHistory.size > 12) aiHistory.removeAt(0)
+                            interpretationText.text = fullAnswer
+                            lastSpeechText = fullAnswer
+                            speechOutput.speak(fullAnswer)
+                            statusText.text = "Ответ получен через ${provider.displayName} · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
+                        }
+                    }
+
+                    override fun onError(message: String) {
+                        runOnUiThread {
+                            activeAiCall = null
+                            cancelAiButton.visibility = View.GONE
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
+                            interpretationText.text = "$message\n\n$fallback"
+                            lastSpeechText = fallback
+                            speechOutput.speak(fallback)
+                            statusText.text = "${provider.displayName} недоступен. Автоматический повтор и переключение не выполнялись."
                         }
                     }
                 }
-
-                override fun onComplete() {
-                    val fullAnswer = answer.toString().trim()
-                    runOnUiThread {
-                        activeAiCall = null
-                        cancelAiButton.visibility = View.GONE
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (fullAnswer.isBlank()) {
-                            val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
-                            interpretationText.text = message
-                            lastSpeechText = message
-                            speechOutput.speak(message)
-                            return@runOnUiThread
-                        }
-                        aiHistory += AiChatMessage("user", userText)
-                        aiHistory += AiChatMessage("assistant", fullAnswer)
-                        while (aiHistory.size > 12) aiHistory.removeAt(0)
-                        interpretationText.text = fullAnswer
-                        lastSpeechText = fullAnswer
-                        speechOutput.speak(fullAnswer)
-                        statusText.text = "Ответ получен через OpenRouter · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
-                    }
-                }
-
-                override fun onError(message: String) {
-                    runOnUiThread {
-                        activeAiCall = null
-                        cancelAiButton.visibility = View.GONE
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
-                        interpretationText.text = "$message\n\n$fallback"
-                        lastSpeechText = fallback
-                        speechOutput.speak(fallback)
-                        statusText.text = "OpenRouter недоступен. Автоматический повтор не выполнялся."
-                    }
-                }
-            }
-        )
+            )
+        } catch (error: Exception) {
+            cancelAiButton.visibility = View.GONE
+            val message = error.message ?: "Не удалось запустить запрос к ${provider.displayName}."
+            interpretationText.text = message
+            lastSpeechText = message
+            speechOutput.speak(message)
+            statusText.text = "Ошибка запроса ${provider.displayName}."
+            null
+        }
     }
 
     private fun cancelAiRequest() {
@@ -614,7 +629,7 @@ class VoiceLoopActivity : Activity() {
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
         activeAiCall?.cancel()
-        openRouterClient.shutdown()
+        aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()
 
