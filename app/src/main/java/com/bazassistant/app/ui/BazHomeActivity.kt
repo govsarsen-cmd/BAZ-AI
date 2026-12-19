@@ -178,7 +178,7 @@ class BazHomeActivity : ComponentActivity() {
                     },
                     onFinishOnboarding = {
                         BazUiPrefs.completeOnboarding(this)
-                        page = if (controller.modelStatus().contains("не установлена", true) || controller.modelStatus().contains("не найден", true)) BazPage.MODEL_INSTALL else BazPage.HOME
+                        page = if (controller.modelStatus().contains("нет модели", true) || controller.modelStatus().contains("нет словаря", true) || controller.modelStatus().contains("не установлена", true)) BazPage.MODEL_INSTALL else BazPage.HOME
                     },
                     onDeveloper = { startActivity(Intent().setClassName(this, "com.bazassistant.app.MainActivity")) },
                     onAiSettings = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity")) },
@@ -361,7 +361,7 @@ private fun HomeScreen(
     onMusic: () -> Unit,
     onSuggestion: (String) -> Unit
 ) {
-    val modelMissing = status.contains("нет модели", true) || status.contains("не найдена", true)
+    val modelMissing = status.contains("нет модели", true) || status.contains("нет словаря", true) || status.contains("не найдена", true) || status.contains("не установлена", true)
     val modelLoading = status.contains("загружа", true) && !modelMissing
     val hasError = status.contains("ошибка", true) || status.contains("не удалось", true)
     val orbState = when (pipelineState) {
