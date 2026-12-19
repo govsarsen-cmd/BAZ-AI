@@ -19,9 +19,10 @@ class ParameterCommandParser(
             .replace(Regex("[^\\p{L}\\p{N}:.,\\s-]"), " ")
             .replace(Regex("\\s+"), " ").trim()
 
+        if (text.contains("говори") || text.contains("скорость речи")) {
+            parseSpeed(text, "tts")?.let { return ParameterCommand.TtsRateSet(it) }
+        }
         parseSpeed(text, "в")?.let { return ParameterCommand.MediaSpeedSet(it) }
-        parseSpeed(text, "скорость речи")?.let { return ParameterCommand.TtsRateSet(it) }
-        parseSpeed(text, "говори")?.let { return ParameterCommand.TtsRateSet(it) }
 
         val direction = when {
             listOf("вперед", "дальше", "перемотай вперед", "промотай вперед").any(text::contains) -> 1L
@@ -43,8 +44,8 @@ class ParameterCommandParser(
     private fun parseSpeed(text: String, prefix: String): Float? {
         val marker = when (prefix) {
             "в" -> Regex("\\bв\\s+(.+?)\\s+раза?\\s+(быстрее|медленнее)\\b").find(text)
-            "скорость речи" -> Regex("\\bскорость речи\\s+(.+?)(?:\\s+раза?)?$").find(text)
-            else -> Regex("\\bговори\\s+(.+?)\\s+раза?\\s+(быстрее|медленнее)\\b").find(text)
+            "tts" -> Regex("(?:говори|скорость речи).*?\\bв\\s+(.+?)\\s+раза?\\s+(быстрее|медленнее)\\b").find(text)
+            else -> null
         } ?: return null
         val amount = numbers.parseNumber(marker.groupValues[1]) ?: return null
         val direction = if (marker.groupValues.getOrNull(2) == "медленнее") -1 else 1
@@ -55,8 +56,6 @@ class ParameterCommandParser(
     private fun parseDurationTail(text: String): Long? {
         val tail = text.substringAfterLast("на", "").trim()
         if (tail.isBlank()) return null
-        val full = numbers.parseDurationSeconds(tail)
-        if (full != null) return full
         val minute = Regex("(.+?)\\s+минут\\w*\\s*(.*)").find(tail)
         if (minute != null) {
             val mins = numbers.parseNumber(minute.groupValues[1]) ?: return null
@@ -67,7 +66,8 @@ class ParameterCommandParser(
             }
             return (mins * 60 + secs).toLong().takeIf { it > 0 && it <= 86_400 }
         }
-        return numbers.parseNumber(tail)?.toLong()?.takeIf { it > 0 && it <= 86_400 }
+        return numbers.parseDurationSeconds(tail)
+            ?: numbers.parseNumber(tail)?.toLong()?.takeIf { it > 0 && it <= 86_400 }
     }
 
     private fun parseClock(value: String): Long? {
