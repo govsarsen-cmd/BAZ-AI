@@ -254,15 +254,20 @@ class LocalCommandEngine(context: Context) {
     }
 
     private fun randomNumber(rawRange: String): CommandOutcome {
-        val match = Regex("""(-?\d+)\s+(?:до|и)\s+(-?\d+)""").find(rawRange)
+        val match = Regex("""(.+?)\\s+(?:до|и)\\s+(.+)""").matchEntire(rawRange.trim())
             ?: return outcome(true, "Назови диапазон, например от 1 до 100.", "Назови диапазон, например от одного до ста.")
-        val first = match.groupValues[1].toIntOrNull()
-        val second = match.groupValues[2].toIntOrNull()
-        if (first == null || second == null || first > second ||
-            first < -1_000_000_000 || second > 1_000_000_000) {
+        val firstValue = numberParser.parseNumber(match.groupValues[1])
+        val secondValue = numberParser.parseNumber(match.groupValues[2])
+        if (firstValue == null || secondValue == null ||
+            firstValue % 1.0 != 0.0 || secondValue % 1.0 != 0.0) {
+            return outcome(true, "Границы диапазона должны быть целыми числами.", "Назови целые числа для диапазона.")
+        }
+        val first = firstValue.toLong()
+        val second = secondValue.toLong()
+        if (first > second || first < -1_000_000_000L || second > 1_000_000_000L) {
             return outcome(true, "Диапазон некорректен. Минимум должен быть не больше максимума.", "Проверь границы диапазона.")
         }
-        val value = Random.nextInt(first, second + 1)
+        val value = Random.nextLong(first, second + 1L)
         return outcome(true, "Случайное число: $value.", "Случайное число — $value.")
     }
 
