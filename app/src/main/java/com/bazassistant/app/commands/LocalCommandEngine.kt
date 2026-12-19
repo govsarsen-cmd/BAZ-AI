@@ -9,8 +9,6 @@ import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothProfile
 import android.media.AudioDeviceInfo
 import android.view.KeyEvent
 import android.provider.AlarmClock
