@@ -1,6 +1,8 @@
 package com.bazassistant.app.commands
 
 import android.content.Context
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
@@ -35,6 +37,10 @@ class LocalCommandEngine(context: Context) {
     private val appContext = context.applicationContext
     private val numberParser = NumberParser()
     private val appResolver = AppResolver(appContext)
+    private val notesStore = LocalNotesStore(appContext)
+    private val reminderScheduler = LocalReminderScheduler(appContext)
+    private val stopwatchStore = LocalStopwatchStore(appContext)
+    private val routineStore = LocalRoutineStore(appContext)
     private val intentCatalog by lazy {
         runCatching { IntentCatalog.fromAssets(appContext) }.getOrNull()
     }
@@ -76,6 +82,27 @@ class LocalCommandEngine(context: Context) {
         register("WEEKDAY_QUERY") { match -> weekdayFor(match.slots["date"].orEmpty()) }
         register("CALCULATE") { match -> calculate(match.slots["expression"].orEmpty()) }
         register("RANDOM_NUMBER") { match -> randomNumber(match.slots["range"].orEmpty()) }
+        register("NOTE_CREATE") { match -> createNote(match.slots["title"].orEmpty(), match.slots["content"].orEmpty()) }
+        register("NOTE_APPEND") { match -> appendNote(match.slots["title"].orEmpty(), match.slots["content"].orEmpty()) }
+        register("NOTE_SEARCH") { match -> searchNotes(match.slots["query"].orEmpty()) }
+        register("NOTE_READ") { match -> readNote(match.slots["title"].orEmpty()) }
+        register("NOTE_LIST") { listNotes() }
+        register("NOTE_DELETE") { match -> requestNoteDelete(match.slots["title"].orEmpty()) }
+        register("NOTE_DELETE_CONFIRM") { match -> confirmNoteDelete(match.slots["title"].orEmpty()) }
+        register("NOTE_DELETE_CANCEL") { cancelNoteDelete() }
+        register("REMINDER_SET") { match -> setReminder(match.slots["duration"].orEmpty(), match.slots["message"].orEmpty()) }
+        register("REMINDER_LIST") { listReminders() }
+        register("REMINDER_CANCEL") { match -> cancelReminder(match.slots["id"].orEmpty()) }
+        register("STOPWATCH_START") { startStopwatch() }
+        register("STOPWATCH_STOP") { stopStopwatch() }
+        register("STOPWATCH_LAP") { stopwatchLap() }
+        register("STOPWATCH_RESET") { resetStopwatch() }
+        register("STOPWATCH_STATUS") { stopwatchStatus() }
+        register("ROUTINE_CREATE") { match -> createRoutine(match.slots["name"].orEmpty()) }
+        register("ROUTINE_ADD") { match -> addRoutineStep(match.slots["name"].orEmpty(), match.slots["command"].orEmpty()) }
+        register("ROUTINE_SHOW") { match -> showRoutine(match.slots["name"].orEmpty()) }
+        register("ROUTINE_LIST") { listRoutines() }
+        register("ROUTINE_RUN") { match -> runRoutine(match.slots["name"].orEmpty()) }
     }
 
     private fun dispatchCatalog(text: String): CommandOutcome? {
@@ -119,8 +146,8 @@ class LocalCommandEngine(context: Context) {
         }
         if (text.contains("что ты умеешь") || text.contains("какие команды")) {
             return outcome(true,
-                "Доступны таймер, фонарик, управление громкостью, запуск приложений, системные настройки, проверка батареи и памяти, информация об устройстве, дата и время, календарные расчёты, калькулятор и случайные числа.",
-                "Я умею ставить таймер, управлять фонариком и громкостью, открывать приложения и системные настройки, проверять заряд и свободную память, сообщать данные телефона, дату и время, считать даты и решать арифметические примеры.")
+                "Доступны таймер, фонарик, громкость, запуск приложений, настройки, батарея и память, дата и время, калькулятор, заметки, напоминания, секундомер и пользовательские сценарии.",
+                "Я умею работать с локальными заметками, напоминаниями, секундомером и сценариями, а также выполнять команды телефона, считать и открывать приложения.")
         }
         if (text == "привет" || text.startsWith("привет ") ||
             text.startsWith("здравствуй") || text.startsWith("доброе утро") ||
@@ -293,6 +320,204 @@ class LocalCommandEngine(context: Context) {
         } catch (_: Exception) {
             outcome(false, "Не удалось установить громкость.", "Не получилось установить громкость.")
         }
+    }
+
+    private fun createNote(title: String, content: String): CommandOutcome {
+        if (notesStore.create(title, content)) {
+            return outcome(true, "Заметка «$title» сохранена на этом устройстве.", "Сохранил заметку $title.")
+        }
+        return outcome(true, "Не удалось создать заметку. Проверь название, текст или лимит заметок.", "Не получилось создать заметку. Возможно, заметка с таким названием уже существует.")
+    }
+
+    private fun appendNote(title: String, content: String): CommandOutcome {
+        return if (notesStore.append(title, content)) {
+            outcome(true, "Добавил текст в заметку «$title».", "Добавил запись в заметку $title.")
+        } else {
+            outcome(true, "Не нашёл заметку или достигнут лимит текста.", "Не удалось дополнить заметку. Проверь её название.")
+        }
+    }
+
+    private fun searchNotes(query: String): CommandOutcome {
+        val matches = notesStore.search(query)
+        if (matches.isEmpty()) return outcome(true, "По запросу «$query» заметок не найдено.", "Не нашёл заметок по запросу $query.")
+        val preview = matches.take(5).joinToString("; ") { it.title }
+        return outcome(true, "Найдено заметок: ${matches.size}. $preview.", "Нашёл ${matches.size} заметок: $preview.")
+    }
+
+    private fun readNote(title: String): CommandOutcome {
+        val note = notesStore.findExact(title)
+            ?: return outcome(true, "Заметка «$title» не найдена.", "Не нашёл заметку $title.")
+        val text = note.body.take(1_000)
+        val suffix = if (note.body.length > 1_000) " Текст сокращён, потому что заметка длинная." else ""
+        return outcome(true, "Заметка «${note.title}»: $text$suffix", "Заметка ${note.title}. $text$suffix")
+    }
+
+    private fun listNotes(): CommandOutcome {
+        val notes = notesStore.list()
+        if (notes.isEmpty()) return outcome(true, "Заметок пока нет.", "У тебя пока нет заметок.")
+        val titles = notes.take(10).joinToString("; ") { it.title }
+        return outcome(true, "Сохранено заметок: ${notes.size}. $titles.", "У тебя ${notes.size} заметок: $titles.")
+    }
+
+    private fun requestNoteDelete(title: String): CommandOutcome {
+        if (notesStore.findExact(title) == null) {
+            return outcome(true, "Заметка «$title» не найдена.", "Не нашёл заметку $title.")
+        }
+        notesStore.requestDelete(title)
+        return outcome(true,
+            "Для удаления скажи: «подтверди удаление заметки $title». Подтверждение действует одну минуту.",
+            "Удалить заметку $title? Для подтверждения скажи: подтверди удаление заметки $title.")
+    }
+
+    private fun confirmNoteDelete(title: String): CommandOutcome {
+        return if (notesStore.confirmPendingDelete(title)) {
+            outcome(true, "Заметка «$title» удалена.", "Удалил заметку $title.")
+        } else {
+            outcome(true, "Подтверждение не найдено или устарело. Сначала попроси удалить заметку.", "Подтверждение удаления истекло. Повтори команду удаления.")
+        }
+    }
+
+    private fun cancelNoteDelete(): CommandOutcome {
+        notesStore.clearPendingDelete()
+        return outcome(true, "Удаление заметки отменено.", "Хорошо, не удаляю заметку.")
+    }
+
+    private fun setReminder(rawDuration: String, message: String): CommandOutcome {
+        val seconds = numberParser.parseDurationSeconds(rawDuration)
+            ?: return outcome(true, "Не понял срок напоминания.", "Скажи, например: напомни через десять минут о встрече.")
+        if (message.isBlank()) return outcome(true, "Не указан текст напоминания.", "Что нужно напомнить?")
+        val reminder = reminderScheduler.scheduleAfter(seconds, message)
+            ?: return outcome(true, "Не удалось создать напоминание. Срок должен быть от 5 секунд до 30 дней.", "Срок напоминания должен быть от пяти секунд до тридцати дней.")
+        val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT, Locale.getDefault())
+            .format(java.util.Date(reminder.triggerAtMillis))
+        val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val permissionGranted = Build.VERSION.SDK_INT < 33 ||
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val notificationsEnabled = notificationManager.areNotificationsEnabled() && permissionGranted
+        val note = if (notificationsEnabled) " Уведомления включены." else " Разреши уведомления БАЗ в настройках Android, чтобы увидеть напоминание."
+        return outcome(true,
+            "Напоминание №${reminder.id} сохранено примерно на $time.$note",
+            "Хорошо, напомню: $message. Ориентировочно $time.$note")
+    }
+
+    private fun listReminders(): CommandOutcome {
+        val reminders = reminderScheduler.list().sortedBy { it.triggerAtMillis }
+        if (reminders.isEmpty()) return outcome(true, "Активных напоминаний нет.", "У тебя нет активных напоминаний.")
+        val summary = reminders.take(8).joinToString("; ") { reminder ->
+            val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT, Locale.getDefault())
+                .format(java.util.Date(reminder.triggerAtMillis))
+            "№${reminder.id}: ${reminder.message}, $time"
+        }
+        return outcome(true, "Активных напоминаний: ${reminders.size}. $summary.", "Активных напоминаний: ${reminders.size}. $summary.")
+    }
+
+    private fun cancelReminder(rawId: String): CommandOutcome {
+        val parsed = numberParser.parseNumber(rawId)?.toInt()
+            ?: return outcome(true, "Не понял номер напоминания.", "Назови номер напоминания.")
+        return if (reminderScheduler.cancel(parsed)) {
+            outcome(true, "Напоминание №$parsed отменено.", "Отменил напоминание номер $parsed.")
+        } else {
+            outcome(true, "Напоминание №$parsed не найдено.", "Не нашёл напоминание номер $parsed.")
+        }
+    }
+
+    private fun startStopwatch(): CommandOutcome {
+        return if (stopwatchStore.start()) {
+            outcome(true, "Секундомер запущен.", "Запустил секундомер.")
+        } else {
+            outcome(true, "Секундомер уже работает. ${formatStopwatch(stopwatchStore.snapshot().elapsedMs)}.", "Секундомер уже запущен.")
+        }
+    }
+
+    private fun stopStopwatch(): CommandOutcome {
+        val elapsed = stopwatchStore.stop()
+            ?: return outcome(true, "Секундомер не запущен.", "Секундомер сейчас остановлен.")
+        return outcome(true, "Секундомер остановлен: ${formatStopwatch(elapsed)}.", "Остановил секундомер. Прошло ${formatStopwatch(elapsed)}.")
+    }
+
+    private fun stopwatchLap(): CommandOutcome {
+        val elapsed = stopwatchStore.lap()
+            ?: return outcome(true, "Секундомер остановлен или достигнут лимит кругов.", "Сначала запусти секундомер.")
+        val number = stopwatchStore.snapshot().laps.size
+        return outcome(true, "Круг $number: ${formatStopwatch(elapsed)}.", "Круг $number — ${formatStopwatch(elapsed)}.")
+    }
+
+    private fun resetStopwatch(): CommandOutcome {
+        stopwatchStore.reset()
+        return outcome(true, "Секундомер сброшен.", "Сбросил секундомер.")
+    }
+
+    private fun stopwatchStatus(): CommandOutcome {
+        val snapshot = stopwatchStore.snapshot()
+        val state = if (snapshot.running) "работает" else "остановлен"
+        return outcome(true, "Секундомер $state: ${formatStopwatch(snapshot.elapsedMs)}. Кругов: ${snapshot.laps.size}.",
+            "Секундомер $state. Прошло ${formatStopwatch(snapshot.elapsedMs)}. Кругов: ${snapshot.laps.size}.")
+    }
+
+    private fun formatStopwatch(milliseconds: Long): String {
+        val totalSeconds = milliseconds / 1_000L
+        val hours = totalSeconds / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        val centiseconds = (milliseconds % 1_000L) / 10L
+        return if (hours > 0L) String.format(Locale.ROOT, "%d:%02d:%02d.%02d", hours, minutes, seconds, centiseconds)
+        else String.format(Locale.ROOT, "%02d:%02d.%02d", minutes, seconds, centiseconds)
+    }
+
+    private fun createRoutine(name: String): CommandOutcome {
+        return if (routineStore.create(name)) {
+            outcome(true, "Сценарий «$name» создан. Теперь добавляй команды: «добавь в сценарий $name команду включи фонарик».",
+                "Создал сценарий $name. Теперь добавляй в него команды.")
+        } else {
+            outcome(true, "Не удалось создать сценарий. Проверь название или лимит сценариев.", "Не получилось создать сценарий. Возможно, такое название уже есть.")
+        }
+    }
+
+    private fun addRoutineStep(name: String, command: String): CommandOutcome {
+        val matched = intentCatalog?.match(command)
+        val allowed = setOf(
+            "TIMER_START", "TORCH_ON", "TORCH_OFF", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_SET",
+            "APP_LAUNCH", "OPEN_SETTINGS", "OPEN_WIFI_SETTINGS", "OPEN_BLUETOOTH_SETTINGS",
+            "OPEN_DISPLAY_SETTINGS", "OPEN_BATTERY_SETTINGS", "BATTERY_STATUS", "STORAGE_STATUS",
+            "DEVICE_INFO", "DATE_TODAY", "TIME_NOW", "DATE_ADD_DAYS", "WEEKDAY_QUERY",
+            "CALCULATE", "RANDOM_NUMBER"
+        )
+        if (matched == null || matched.definition.handler !in allowed) {
+            return outcome(true, "Эта команда пока не разрешена внутри сценариев. Добавляй только поддерживаемые локальные действия.",
+                "Эту команду нельзя добавить в сценарий. Выбери обычную локальную команду БАЗ.")
+        }
+        return if (routineStore.addStep(name, command)) {
+            outcome(true, "Команда добавлена в сценарий «$name».", "Добавил команду в сценарий $name.")
+        } else {
+            outcome(true, "Не удалось добавить команду. Проверь название сценария и лимит в шесть шагов.",
+                "Не удалось добавить команду. Возможно, сценарий не найден или уже содержит шесть шагов.")
+        }
+    }
+
+    private fun showRoutine(name: String): CommandOutcome {
+        val routine = routineStore.find(name)
+            ?: return outcome(true, "Сценарий «$name» не найден.", "Не нашёл сценарий $name.")
+        if (routine.steps.isEmpty()) return outcome(true, "В сценарии «$name» пока нет команд.", "Сценарий $name пока пуст.")
+        val steps = routine.steps.mapIndexed { index, command -> "${index + 1}. $command" }.joinToString("; ")
+        return outcome(true, "Сценарий «$name»: $steps.", "Сценарий $name. $steps.")
+    }
+
+    private fun listRoutines(): CommandOutcome {
+        val routines = routineStore.list()
+        if (routines.isEmpty()) return outcome(true, "Сценариев пока нет.", "Ты ещё не создал сценарии.")
+        val names = routines.joinToString("; ") { "${it.name}, команд: ${it.steps.size}" }
+        return outcome(true, "Сценарии: $names.", "Сценарии: $names.")
+    }
+
+    private fun runRoutine(name: String): CommandOutcome {
+        val routine = routineStore.find(name)
+            ?: return outcome(true, "Сценарий «$name» не найден.", "Не нашёл сценарий $name.")
+        if (routine.steps.isEmpty()) return outcome(true, "Сценарий пустой. Сначала добавь команды.", "Сценарий пустой. Сначала добавь в него команды.")
+        val results = routine.steps.map { command -> execute(command) }
+        val completed = results.count { it.handled }
+        val summary = results.mapIndexed { index, result -> "${index + 1}: ${result.displayText}" }.joinToString("; ")
+        return outcome(true, "Сценарий «$name» выполнен: $completed из ${results.size}. $summary",
+            "Сценарий $name выполнен. Успешно обработано команд: $completed из ${results.size}.")
     }
 
     private fun setTimer(seconds: Long): CommandOutcome {
