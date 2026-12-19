@@ -51,6 +51,7 @@ import android.view.View
 class VoiceLoopActivity : Activity() {
     private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     private val returnTranscriptOnly: Boolean by lazy { intent.getBooleanExtra(EXTRA_RETURN_TRANSCRIPT, false) }
+    private val developerPanelMode: Boolean by lazy { intent.getBooleanExtra(EXTRA_DEVELOPER_PANEL, false) }
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val FEATURE_DIM = 64
@@ -61,6 +62,7 @@ class VoiceLoopActivity : Activity() {
         private const val REQUEST_MIC = 8402
         const val EXTRA_RETURN_TRANSCRIPT = "baz_return_transcript"
         const val EXTRA_RECOGNIZED_TEXT = "baz_recognized_text"
+        const val EXTRA_DEVELOPER_PANEL = "baz_developer_panel"
     }
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -107,6 +109,14 @@ class VoiceLoopActivity : Activity() {
             buildChatInputScreen()
             return
         }
+        if (!developerPanelMode) {
+            buildVoiceAssistantScreen()
+            return
+        }
+        buildDeveloperDiagnosticsScreen()
+    }
+
+    private fun buildDeveloperDiagnosticsScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
@@ -164,6 +174,85 @@ class VoiceLoopActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
+
+
+    private fun buildVoiceAssistantScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(26), dp(22), dp(24))
+            setBackgroundColor(palette.background)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(makeText("BAZ", 28f, palette.primary, true))
+        brand.addView(makeText("Голосовой помощник", 12f, palette.muted, false, 1))
+        header.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(makeButton("ИИ") {
+            startActivity(Intent(this, AiSettingsActivity::class.java))
+        })
+        root.addView(header)
+
+        val orb = TextView(this).apply {
+            text = "B"
+            textSize = 58f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(palette.accent)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(palette.surface)
+                setStroke(dp(2), palette.accent)
+            }
+            elevation = dp(8).toFloat()
+            setOnClickListener { toggleListening() }
+            contentDescription = "Начать голосовое общение"
+        }
+        root.addView(orb, LinearLayout.LayoutParams(dp(190), dp(190)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            topMargin = dp(38)
+            bottomMargin = dp(22)
+        })
+
+        statusText = makeText("Готов к работе", 16f, palette.primary, true, 4)
+        statusText.gravity = android.view.Gravity.CENTER
+        root.addView(statusText)
+        listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
+        root.addView(listenButton, topParams(18))
+
+        val resultCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(BazAppearance.cardColor(this@VoiceLoopActivity, palette))
+                cornerRadius = dp(18).toFloat()
+            }
+        }
+        resultCard.addView(makeText("ТВОЯ ФРАЗА", 10f, palette.accent, true))
+        transcriptText = makeText("Здесь появится распознанная речь.", 15f, palette.primary, false, 5)
+        resultCard.addView(transcriptText)
+        resultCard.addView(makeText("ОТВЕТ BAZ", 10f, palette.accent, true, 14))
+        interpretationText = makeText("Скажи команду или задай вопрос.", 14f, palette.muted, false, 5)
+        resultCard.addView(interpretationText)
+        root.addView(resultCard, topParams(22))
+
+        filesText = makeText("Проверяю локальные модели…", 11f, palette.muted, false, 16)
+        root.addView(filesText)
+        vadButton = makeButton("ВЫБРАТЬ SILERO VAD") { chooseVadFile() }
+        root.addView(vadButton, topParams(8))
+        cancelAiButton = makeButton("ОТМЕНИТЬ ЗАПРОС") { cancelAiRequest() }.apply {
+            visibility = View.GONE
+        }
+        root.addView(cancelAiButton, topParams(8))
+        root.addView(makeButton("ЗАКРЫТЬ") { finish() }, topParams(8))
+
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        })
+    }
 
     private fun buildChatInputScreen() {
         val root = LinearLayout(this).apply {
