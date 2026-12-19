@@ -81,15 +81,14 @@ fun BazSettingsScreen(
         SettingsHeading("ГОЛОС")
         SettingsPanel {
             Text("Движок озвучивания", fontWeight = FontWeight.SemiBold)
-            ExposedDropdownMenuBox(expanded = engineMenu, onExpandedChange = { engineMenu = it }) {
-                OutlinedTextField(
-                    value = if (selectedEngine == null) "Авто · RuVoice → RHVoice → системный" else engines.firstOrNull { it.first == selectedEngine }?.second ?: selectedEngine.orEmpty(),
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier.fillMaxWidth().menuAnchor(),
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineMenu) }
-                )
-                ExposedDropdownMenu(expanded = engineMenu, onDismissRequest = { engineMenu = false }) {
+            Box {
+                OutlinedButton(onClick = { engineMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        if (selectedEngine == null) "Авто · RuVoice → RHVoice → системный"
+                        else engines.firstOrNull { it.first == selectedEngine }?.second ?: selectedEngine.orEmpty()
+                    )
+                }
+                DropdownMenu(expanded = engineMenu, onDismissRequest = { engineMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("Авто · RuVoice → RHVoice → системный") },
                         onClick = { selectedEngine = null; speech.selectEngine(null); engineMenu = false }
