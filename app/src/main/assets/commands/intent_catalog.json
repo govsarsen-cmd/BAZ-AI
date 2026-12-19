@@ -1,0 +1,8 @@
+[
+  {"id":"TIMER_START","handler":"TIMER_START","patterns":["поставь таймер на {duration}","таймер на {duration}"]},
+  {"id":"TORCH_ON","handler":"TORCH_ON","patterns":["включи фонарик","зажги фонарик","включи фонарь","зажги фонарь"]},
+  {"id":"TORCH_OFF","handler":"TORCH_OFF","patterns":["выключи фонарик","погаси фонарик","выключи фонарь","погаси фонарь"]},
+  {"id":"VOLUME_DOWN","handler":"VOLUME_DOWN","patterns":["сделай тише","потише","уменьши громкость","убавь звук","тише"]},
+  {"id":"VOLUME_UP","handler":"VOLUME_UP","patterns":["сделай громче","погромче","увеличь громкость","прибавь звук","громче"]},
+  {"id":"APP_LAUNCH","handler":"APP_LAUNCH","patterns":["открой приложение {app}","открой {app}","запусти {app}","покажи {app}"]}
+]
