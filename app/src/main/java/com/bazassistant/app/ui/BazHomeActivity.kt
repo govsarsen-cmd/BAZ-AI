@@ -985,6 +985,9 @@ private fun OnboardingScreen(
         ) {
             Text(if (step == 2) "Начать работу" else "Продолжить")
         }
+        if (step == 2) {
+            TextButton(onClick = onFinish) { Text("Пропустить облачный ИИ") }
+        }
         if (step > 0) TextButton(onClick = { step-- }) { Text("Назад") }
     }
 }
