@@ -56,8 +56,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bazassistant.app.MainActivity
-import com.bazassistant.app.ai.AiSettingsActivity
 import com.bazassistant.app.music.MusicActivity
 
 class BazHomeActivity : ComponentActivity() {
@@ -101,10 +99,10 @@ class BazHomeActivity : ComponentActivity() {
                         page = BazPage.HOME
                     },
                     onDeveloperMode = {
-                        startActivity(Intent(this, MainActivity::class.java))
+                        startActivity(Intent().setClassName(this, "com.bazassistant.app.MainActivity"))
                     },
                     onAiSettings = {
-                        startActivity(Intent(this, AiSettingsActivity::class.java))
+                        startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity"))
                     },
                     onMusic = {
                         startActivity(Intent(this, MusicActivity::class.java))
