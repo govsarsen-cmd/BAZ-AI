@@ -37,6 +37,8 @@ data class CommandOutcome(
 class LocalCommandEngine(context: Context) {
     private val appContext = context.applicationContext
     private val numberParser = NumberParser()
+    private val parameterParser = ParameterCommandParser()
+    private val externalMedia = com.bazassistant.app.music.ExternalMediaController(appContext)
     private val appResolver = AppResolver(appContext)
     private val notesStore = LocalNotesStore(appContext)
     private val reminderScheduler = LocalReminderScheduler(appContext)
@@ -125,6 +127,25 @@ class LocalCommandEngine(context: Context) {
         register("ROUTINE_RUN") { match -> runRoutine(match.slots["name"].orEmpty()) }
     }
 
+    private fun handleParameterCommand(command: ParameterCommand): CommandOutcome {
+        return when (command) {
+            is ParameterCommand.TtsRateSet -> {
+                appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
+                    .edit().putFloat("speech_rate", command.factor).apply()
+                outcome(true, "Скорость речи БАЗ установлена: ${command.factor}×.",
+                    "Хорошо. Буду говорить со скоростью ${command.factor} раза.")
+            }
+            is ParameterCommand.SeekRelative,
+            is ParameterCommand.SeekAbsolute,
+            is ParameterCommand.MediaSpeedSet -> when (val result = externalMedia.execute(command)) {
+                is com.bazassistant.app.music.MediaCommandResult.Success ->
+                    outcome(true, result.message, result.message)
+                is com.bazassistant.app.music.MediaCommandResult.Unavailable ->
+                    outcome(true, result.message, result.message)
+            }
+        }
+    }
+
     private fun dispatchCatalog(text: String): CommandOutcome? {
         val catalog = intentCatalog ?: return null
         return commandHandlers.dispatch(catalog, text)
@@ -141,6 +162,10 @@ class LocalCommandEngine(context: Context) {
         if (text.isBlank()) {
             return outcome(false, "Не расслышал команду. Повтори, пожалуйста.",
                 "Не расслышал команду. Повтори, пожалуйста.")
+        }
+
+        parameterParser.parse(text)?.let { command ->
+            return handleParameterCommand(command)
         }
 
         if (!customCommandExecution.get()) {
