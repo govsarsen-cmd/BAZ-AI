@@ -210,6 +210,18 @@ class AssistantController(
         emitState("Останавливаю прослушивание…")
     }
 
+    fun setSpeechRate(rate: Float) {
+        speechOutput.setSpeechRate(rate)
+    }
+
+    fun selectSpeechEngine(engineName: String?) {
+        speechOutput.selectEngine(engineName)
+    }
+
+    fun testVoice() {
+        speechOutput.speak("Привет! Это проверка голоса помощника БАЗ.")
+    }
+
     fun stopSpeaking() {
         speechOutput.stop()
         listener.onSpeakingChanged(false)
