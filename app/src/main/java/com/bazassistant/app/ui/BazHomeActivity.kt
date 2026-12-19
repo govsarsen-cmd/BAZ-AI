@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +100,18 @@ class BazHomeActivity : ComponentActivity() {
             LaunchedEffect(controller) { status = controller.modelStatus() }
             DisposableEffect(controller) { onDispose { controller.close() } }
 
+            val pipelineState by controller.uiState.collectAsState()
+            val debugTimings by controller.debugTimings.collectAsState()
+            var debugPanel by rememberSaveable { mutableStateOf(false) }
+            val haptics = LocalHapticFeedback.current
+            LaunchedEffect(pipelineState) {
+                when (pipelineState) {
+                    is AssistantUiState.Error -> haptics.performHapticFeedback(HapticFeedbackType.Reject)
+                    AssistantUiState.Idle -> Unit
+                    else -> haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                }
+            }
+
             val microphonePermission = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) { granted ->
@@ -142,6 +160,13 @@ class BazHomeActivity : ComponentActivity() {
                     onAiSettings = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity")) },
                     onMusic = { startActivity(Intent().setClassName(this, "com.bazassistant.app.music.MusicActivity")) },
                     onInfo = { infoDialog = it },
+                    pipelineState = pipelineState,
+                    audioLevel = (pipelineState as? AssistantUiState.Listening)?.level ?: 0f,
+                    debugTimings = debugTimings,
+                    debugPanel = debugPanel,
+                    onToggleDebug = { debugPanel = !debugPanel },
+                    onSubmitText = { controller.submitText(it) },
+                    onCancelRequest = { controller.cancelRequest() },
                     commandsOpen = commandsOpen,
                     onCommandsOpen = { commandsOpen = it }
                 )
@@ -185,6 +210,13 @@ private fun BazRoot(
     onAiSettings: () -> Unit,
     onMusic: () -> Unit,
     onInfo: (String) -> Unit,
+    pipelineState: AssistantUiState,
+    audioLevel: Float,
+    debugTimings: Map<String, Long>,
+    debugPanel: Boolean,
+    onToggleDebug: () -> Unit,
+    onSubmitText: (String) -> Unit,
+    onCancelRequest: () -> Unit,
     commandsOpen: Boolean,
     onCommandsOpen: (Boolean) -> Unit
 ) {
@@ -211,6 +243,13 @@ private fun BazRoot(
                 speaking = speaking,
                 reduceMotion = reduceMotion,
                 cloudAllowed = cloudAllowed,
+                pipelineState = pipelineState,
+                audioLevel = audioLevel,
+                debugTimings = debugTimings,
+                debugPanel = debugPanel,
+                onToggleDebug = onToggleDebug,
+                onSubmitText = onSubmitText,
+                onCancelRequest = onCancelRequest,
                 onCommands = { onCommandsOpen(true) },
                 onSettings = { onPage(BazPage.SETTINGS) },
                 onMusic = onMusic,
@@ -265,6 +304,13 @@ private fun HomeScreen(
     speaking: Boolean,
     reduceMotion: Boolean,
     cloudAllowed: Boolean,
+    pipelineState: AssistantUiState,
+    audioLevel: Float,
+    debugTimings: Map<String, Long>,
+    debugPanel: Boolean,
+    onToggleDebug: () -> Unit,
+    onSubmitText: (String) -> Unit,
+    onCancelRequest: () -> Unit,
     onCommands: () -> Unit,
     onSettings: () -> Unit,
     onMusic: () -> Unit,
@@ -273,14 +319,15 @@ private fun HomeScreen(
     val modelMissing = status.contains("нет модели", true) || status.contains("не найдена", true)
     val modelLoading = status.contains("загружа", true) && !modelMissing
     val hasError = status.contains("ошибка", true) || status.contains("не удалось", true)
-    val orbState = when {
-        hasError -> OrbState.ERROR
-        modelLoading -> OrbState.LOADING
-        listening -> OrbState.LISTENING
-        speaking -> OrbState.SPEAKING
-        status.contains("распозна", true) || status.contains("обрабаты", true) -> OrbState.THINKING
-        else -> OrbState.IDLE
+    val orbState = when (pipelineState) {
+        AssistantUiState.LoadingModel -> OrbState.LOADING
+        AssistantUiState.Idle -> OrbState.IDLE
+        is AssistantUiState.Listening -> OrbState.LISTENING
+        AssistantUiState.Recognizing, AssistantUiState.RunningLocal, AssistantUiState.AskingCloud -> OrbState.THINKING
+        AssistantUiState.Speaking -> OrbState.SPEAKING
+        is AssistantUiState.Error -> OrbState.ERROR
     }
+    var typedText by rememberSaveable { mutableStateOf("") }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 22.dp),
@@ -293,8 +340,10 @@ private fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("БАЗ", style = MaterialTheme.typography.headlineLarge, letterSpacing = (-1.2).sp)
-                    Text("Твой голосовой помощник", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.combinedClickable(onClick = {}, onLongClick = onToggleDebug)) {
+                        Text("БАЗ", style = MaterialTheme.typography.headlineLarge, letterSpacing = (-1.2).sp)
+                        Text("Твой голосовой помощник", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
                 RoundIconButton("Настройки", "sliders", onSettings)
             }
@@ -317,15 +366,24 @@ private fun HomeScreen(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(8.dp))
-            BazOrb(state = orbState, modifier = Modifier.size(208.dp), reduceMotion = reduceMotion)
+            BazOrb(state = orbState, level = audioLevel, style = BazUiPrefs.style(LocalContext.current), modifier = Modifier.size(208.dp), reduceMotion = reduceMotion)
             Spacer(Modifier.height(10.dp))
             Text(
                 status,
                 color = if (hasError) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
+            if (debugPanel) {
+                Surface(Modifier.fillMaxWidth().padding(top = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Отладка · только локально", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        debugTimings.forEach { (name, value) -> Text("$name: ${value} мс", fontSize = 11.sp) }
+                    }
+                }
+            }
             if (modelMissing || modelLoading || hasError) {
                 Spacer(Modifier.height(12.dp))
                 Surface(
@@ -385,9 +443,24 @@ private fun HomeScreen(
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onCommands) { Text("Все команды") }
             }
-            SuggestionPill("Поставь таймер на 10 минут", onSuggestion)
-            SuggestionPill("Включи фонарик", onSuggestion)
-            SuggestionPill("Открой Telegram", onSuggestion)
+            SuggestionPill("Поставь таймер на 10 минут", onSubmitText)
+            SuggestionPill("Включи фонарик", onSubmitText)
+            SuggestionPill("Открой Telegram", onSubmitText)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = typedText,
+                onValueChange = { typedText = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Напиши сообщение БАЗ…") },
+                shape = RoundedCornerShape(18.dp),
+                trailingIcon = {
+                    TextButton(onClick = { onSubmitText(typedText); typedText = "" }, enabled = typedText.isNotBlank()) { Text("Отправить") }
+                },
+                maxLines = 3
+            )
+            if (pipelineState is AssistantUiState.AskingCloud) {
+                TextButton(onClick = onCancelRequest) { Text("Отменить запрос") }
+            }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onMusic, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = CircleShape) {
@@ -404,11 +477,17 @@ private fun HomeScreen(
 private enum class OrbState { IDLE, LISTENING, THINKING, LOADING, SPEAKING, ERROR }
 
 @Composable
-private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion: Boolean = false) {
+private fun BazOrb(
+    state: OrbState,
+    level: Float = 0f,
+    style: BazStyle = BazStyle.AUTO,
+    modifier: Modifier = Modifier,
+    reduceMotion: Boolean = false
+) {
     val pulse by animateFloatAsState(
         targetValue = if (reduceMotion) 1f else when (state) {
             OrbState.IDLE -> 1f
-            OrbState.LISTENING -> 1.09f
+            OrbState.LISTENING -> 1f + (level.coerceIn(0f, 1f) * 0.16f)
             OrbState.THINKING -> 0.96f
             OrbState.LOADING -> 1.02f
             OrbState.SPEAKING -> 1.04f
@@ -438,14 +517,15 @@ private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion:
                 center = center
             )
         }
+        val cleanStyle = style == BazStyle.CLEAN
         Box(
             Modifier
                 .fillMaxSize(0.78f)
                 .graphicsLayer(scaleX = pulse, scaleY = pulse)
                 .shadow(22.dp, CircleShape)
-                .clip(CircleShape)
+                .clip(if (cleanStyle) CircleShape else RoundedCornerShape(35))
                 .background(Brush.linearGradient(colors))
-                .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.34f), if (cleanStyle) CircleShape else RoundedCornerShape(35))
                 .padding(10.dp),
             contentAlignment = Alignment.Center
         ) {
