@@ -12,6 +12,7 @@ class AndroidSpeechOutput(context: Context) {
     @Volatile private var ready = false
     @Volatile private var pendingText: String? = null
     @Volatile var onSpeakingChanged: ((Boolean) -> Unit)? = null
+    @Volatile var onReadyChanged: (() -> Unit)? = null
     @Volatile
     var engineLabel: String = "TTS загружается"
         private set
@@ -21,7 +22,7 @@ class AndroidSpeechOutput(context: Context) {
     private var fallbackStarted = false
     private var utteranceCounter = 0
     private var speechRate: Float = appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
-        .getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.7f, 1.3f)
+        .getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.5f, 2.5f)
 
     init { initialize(engineName = selectedEngine()) }
 
@@ -30,12 +31,14 @@ class AndroidSpeechOutput(context: Context) {
         return current.engines.map { it.name to it.label }.distinctBy { it.first }
     }
 
+    fun speechRate(): Float = speechRate
+
     fun selectedEngine(): String? =
         appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
             .getString(KEY_TTS_ENGINE, null)
 
     fun setSpeechRate(rate: Float) {
-        speechRate = rate.coerceIn(0.7f, 1.3f)
+        speechRate = rate.coerceIn(0.5f, 2.5f)
         appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit()
             .putFloat(KEY_SPEECH_RATE, speechRate).apply()
         try { engine?.setSpeechRate(speechRate) } catch (_: Exception) { }
@@ -162,6 +165,7 @@ class AndroidSpeechOutput(context: Context) {
                 })
 
                 ready = true
+                onReadyChanged?.invoke()
                 val queued = pendingText
                 pendingText = null
                 if (!queued.isNullOrBlank()) speakNow(queued)
