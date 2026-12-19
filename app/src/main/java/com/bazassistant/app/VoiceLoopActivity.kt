@@ -42,6 +42,7 @@ import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProviderStreamListener
 import okhttp3.Call
 import android.view.View
+import kotlin.math.abs
 
 /**
  * Stage 4: button-activated local voice loop.
@@ -76,6 +77,7 @@ class VoiceLoopActivity : Activity() {
     private lateinit var interpretationText: TextView
     private lateinit var vadButton: Button
     private lateinit var listenButton: Button
+    private var assistantOrb: BazMotionOrbView? = null
 
     @Volatile private var isListening = false
     @Volatile private var audioRecord: AudioRecord? = null
@@ -97,6 +99,13 @@ class VoiceLoopActivity : Activity() {
         BazAppearance.applySystemBars(this)
         commandEngine = LocalCommandEngine(this)
         speechOutput = AndroidSpeechOutput(this)
+        speechOutput.onSpeakingChanged = { speaking ->
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    assistantOrb?.setState(if (speaking) BazOrbState.SPEAKING else BazOrbState.IDLE)
+                }
+            }
+        }
         aiCredentialStore = AiCredentialStore(this)
         aiProviderClient = AiProviderClient(this)
         title = "BAZ · Stage 6"
@@ -196,17 +205,10 @@ class VoiceLoopActivity : Activity() {
         })
         root.addView(header)
 
-        val orb = TextView(this).apply {
-            text = "B"
-            textSize = 58f
-            gravity = android.view.Gravity.CENTER
-            setTextColor(palette.accent)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(palette.surface)
-                setStroke(dp(2), palette.accent)
-            }
-            elevation = dp(8).toFloat()
+        val orb = BazMotionOrbView(this, palette).apply {
+            assistantOrb = this
+            setState(BazOrbState.IDLE)
+            elevation = dp(4).toFloat()
             setOnClickListener { toggleListening() }
             contentDescription = "Начать голосовое общение"
         }
@@ -268,17 +270,10 @@ class VoiceLoopActivity : Activity() {
             14f, palette.muted, false, 8
         ))
 
-        val orb = TextView(this).apply {
-            text = "B"
-            textSize = 46f
-            gravity = android.view.Gravity.CENTER
-            setTextColor(palette.accent)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(palette.surface)
-                setStroke(dp(2), palette.accent)
-            }
-            elevation = dp(8).toFloat()
+        val orb = BazMotionOrbView(this, palette).apply {
+            assistantOrb = this
+            setState(BazOrbState.IDLE)
+            elevation = dp(4).toFloat()
             setOnClickListener { toggleListening() }
             contentDescription = "Начать распознавание речи"
         }
@@ -438,6 +433,8 @@ class VoiceLoopActivity : Activity() {
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         speechOutput.stop()
         isListening = true
+        assistantOrb?.setInputLevel(0f)
+        assistantOrb?.setState(BazOrbState.LISTENING)
         listenButton.text = "ОСТАНОВИТЬ ПРОСЛУШИВАНИЕ"
         listenButton.isEnabled = true
         vadButton.isEnabled = false
@@ -452,6 +449,7 @@ class VoiceLoopActivity : Activity() {
 
     private fun stopListeningByUser() {
         isListening = false
+        assistantOrb?.setState(BazOrbState.PROCESSING)
         statusText.text = "Останавливаю прослушивание…"
         try { audioRecord?.stop() } catch (_: Exception) { }
         listenButton.isEnabled = false
@@ -503,6 +501,8 @@ class VoiceLoopActivity : Activity() {
             val shortBuffer = ShortArray(VAD_WINDOW)
             val floatWindow = FloatArray(VAD_WINDOW)
             var filled = 0
+            var absoluteLevelSum = 0f
+            var lastLevelUpdate = 0L
             while (isListening && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
                 val count = localRecorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
@@ -511,10 +511,21 @@ class VoiceLoopActivity : Activity() {
                 }
                 if (count == 0) continue
                 for (i in 0 until count) {
-                    floatWindow[filled++] = shortBuffer[i] / 32768.0F
+                    val sample = shortBuffer[i] / 32768.0F
+                    floatWindow[filled++] = sample
+                    absoluteLevelSum += abs(sample)
                     if (filled == VAD_WINDOW) {
                         val window = floatWindow.copyOf()
                         vad.acceptWaveform(window)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastLevelUpdate >= 96L) {
+                            val level = (absoluteLevelSum / VAD_WINDOW * 4.2f).coerceIn(0f, 1f)
+                            runOnUiThread {
+                                if (isListening) assistantOrb?.setInputLevel(level)
+                            }
+                            lastLevelUpdate = now
+                        }
+                        absoluteLevelSum = 0f
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
@@ -551,9 +562,11 @@ class VoiceLoopActivity : Activity() {
             try { vad?.release() } catch (_: Exception) { }
         }
 
+        runOnUiThread { assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
         if (isFinishing || isDestroyed) return
         if (captureError != null) {
+            runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
                 statusText.text = "Ошибка микрофона/VAD: $captureError"
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
@@ -563,6 +576,7 @@ class VoiceLoopActivity : Activity() {
         }
         if (samples == null || samples.size < SAMPLE_RATE / 5) {
             runOnUiThread {
+                assistantOrb?.setState(BazOrbState.IDLE)
                 statusText.text = if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче и сделать паузу." else "Речь не обнаружена. Нажми кнопку и произнеси команду ещё раз."
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
                 refreshFiles()
@@ -574,7 +588,10 @@ class VoiceLoopActivity : Activity() {
 
     private fun recognizeAndInterpret(samples: FloatArray) {
         try {
-            runOnUiThread { statusText.text = "Распознаю фразу локально на GigaAM-v4…" }
+            runOnUiThread {
+                assistantOrb?.setState(BazOrbState.PROCESSING)
+                statusText.text = "Распознаю фразу локально на GigaAM-v4…"
+            }
             var initMs = 0L
             var current = recognizer
             if (current == null) {
@@ -796,6 +813,7 @@ class VoiceLoopActivity : Activity() {
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
         activeAiCall?.cancel()
+        speechOutput.onSpeakingChanged = null
         aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()

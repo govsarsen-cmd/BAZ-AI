@@ -2,6 +2,7 @@ package com.bazassistant.app.voice.synthesis
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
 /** Offline Android TTS adapter. RHVoice is preferred when installed; device TTS is fallback. */
@@ -10,6 +11,7 @@ class AndroidSpeechOutput(context: Context) {
 
     @Volatile private var ready = false
     @Volatile private var pendingText: String? = null
+    @Volatile var onSpeakingChanged: ((Boolean) -> Unit)? = null
     @Volatile
     var engineLabel: String = "TTS загружается"
         private set
@@ -125,6 +127,25 @@ class AndroidSpeechOutput(context: Context) {
                 } else {
                     engineLabel = labelForEngine(engineName ?: active.defaultEngine, active.engines)
                 }
+
+                active.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        onSpeakingChanged?.invoke(true)
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        onSpeakingChanged?.invoke(false)
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        onSpeakingChanged?.invoke(false)
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        onSpeakingChanged?.invoke(false)
+                    }
+                })
 
                 ready = true
                 val queued = pendingText

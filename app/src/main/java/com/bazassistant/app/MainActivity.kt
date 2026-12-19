@@ -210,6 +210,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(1) })
         item.tag = "nav-" + tab
+        BazMotion.bindPressFeedback(item)
         return item
     }
 
@@ -223,8 +224,20 @@ class MainActivity : Activity() {
             )
             val icon = item.getChildAt(0) as TextView
             val label = item.getChildAt(1) as TextView
-            icon.setTextColor(if (selected) palette.accent else palette.muted)
-            label.setTextColor(if (selected) palette.primary else palette.muted)
+            BazMotion.animateTextColor(icon, if (selected) palette.accent else palette.muted)
+            BazMotion.animateTextColor(label, if (selected) palette.primary else palette.muted)
+            if (BazMotion.animationsEnabled()) {
+                item.animate().cancel()
+                item.animate()
+                    .scaleX(if (selected) 1.025f else 1f)
+                    .scaleY(if (selected) 1.025f else 1f)
+                    .setDuration(BazMotion.duration(190L))
+                    .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .start()
+            } else {
+                item.scaleX = 1f
+                item.scaleY = 1f
+            }
         }
     }
 
@@ -246,6 +259,7 @@ class MainActivity : Activity() {
             }
             else -> showSettings()
         }
+        BazMotion.enter(contentHost, offsetPx = dp(6).toFloat(), durationMs = 230L)
     }
 
     // -------------------------------------------------------------------------
@@ -277,7 +291,8 @@ class MainActivity : Activity() {
         page.addView(label("Твой персональный голосовой помощник", 14f, palette.muted, false, 4))
         page.addView(space(12))
 
-        val orb = VoiceOrbView(this).apply {
+        val orb = BazMotionOrbView(this, palette).apply {
+            setState(BazOrbState.IDLE)
             setOnClickListener { open(VoiceLoopActivity::class.java) }
             contentDescription = "Начать голосовое общение с BAZ"
         }
@@ -369,79 +384,6 @@ class MainActivity : Activity() {
         })
     }
 
-    private inner class VoiceOrbView(context: Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var phase = 0f
-        private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2800L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                phase = it.animatedValue as Float
-                invalidate()
-            }
-        }
-
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            if (!animator.isStarted) animator.start()
-        }
-
-        override fun onDetachedFromWindow() {
-            animator.cancel()
-            super.onDetachedFromWindow()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = min(width, height) * 0.34f
-            val strength = BazAppearance.glow(context)
-            val wave = (sin(phase * Math.PI * 2.0).toFloat() + 1f) / 2f
-
-            paint.style = Paint.Style.FILL
-            paint.shader = RadialGradient(
-                cx, cy, radius * 1.65f,
-                intArrayOf(
-                    Color.argb((strength * 70f).toInt(), Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent)),
-                    Color.argb((strength * 24f).toInt(), Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent)),
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(cx, cy, radius * 1.65f, paint)
-            paint.shader = null
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1).toFloat()
-            paint.color = Color.argb(45, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
-            canvas.drawCircle(cx, cy, radius * (1.25f + wave * 0.06f), paint)
-            paint.color = Color.argb(75, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
-            canvas.drawCircle(cx, cy, radius * (1.10f + wave * 0.025f), paint)
-
-            paint.style = Paint.Style.FILL
-            paint.color = palette.surface
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.5f)
-            paint.color = Color.argb(185, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
-            canvas.drawCircle(cx, cy, radius, paint)
-
-            paint.style = Paint.Style.FILL
-            paint.color = palette.accent
-            paint.textAlign = Paint.Align.CENTER
-            paint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            paint.textSize = radius * 0.65f
-            canvas.drawText("B", cx, cy + radius * 0.22f, paint)
-
-            paint.textSize = dp(9).toFloat()
-            paint.color = palette.muted
-            canvas.drawText("BAZ", cx, cy + radius * 0.59f, paint)
-        }
-    }
-
     private fun openChatWithText(text: String) {
         if (text.isBlank()) {
             activeChatId = conversations.maxByOrNull { it.updatedAt }?.id
@@ -501,6 +443,7 @@ class MainActivity : Activity() {
                 item.addView(row)
                 item.setOnClickListener { setActiveConversation(conversation.id) }
                 page.addView(item, topParams(10))
+                BazMotion.enter(item, offsetPx = dp(5).toFloat(), delayMs = conversations.indexOf(conversation).coerceAtMost(5) * 18L)
             }
         }
 
@@ -555,7 +498,9 @@ class MainActivity : Activity() {
             }
         } else {
             conversation.messages.forEachIndexed { index, message ->
-                messageColumn.addView(messageBubble(conversation, message, index))
+                val row = messageBubble(conversation, message, index)
+                messageColumn.addView(row)
+                BazMotion.enter(row, offsetPx = dp(5).toFloat(), delayMs = index.coerceAtMost(5) * 18L)
             }
         }
 
@@ -566,6 +511,7 @@ class MainActivity : Activity() {
                 14f, palette.primary, false
             ).also { streamingBubble = it })
             messageColumn.addView(loading, topParams(8))
+            BazMotion.enter(loading, offsetPx = dp(5).toFloat(), durationMs = 210L)
         }
 
         val scroll = ScrollView(this).apply {
@@ -1088,11 +1034,12 @@ class MainActivity : Activity() {
     private fun chooseTheme() {
         val keys = listOf("emerald", "graphite", "midnight", "light")
         val labels = arrayOf("Emerald · Изумрудная", "Graphite · Графит", "Midnight · Полночь", "Light · Светлая")
-        dialogBuilder()
-            .setTitle("Тема BAZ")
-            .setItems(labels) { _, which -> previewTheme(keys[which]) }
-            .setNegativeButton("Отмена", null)
-            .show()
+        showAnimatedDialog(
+            dialogBuilder()
+                .setTitle("Тема BAZ")
+                .setItems(labels) { _, which -> previewTheme(keys[which]) }
+                .setNegativeButton("Отмена", null)
+        )
     }
 
     private fun previewTheme(themeKey: String) {
@@ -1121,18 +1068,17 @@ class MainActivity : Activity() {
         sample.addView(label("Текст, фон и акцент темы", 12f, preview.muted, false, 6))
         sample.addView(label("Активное состояние", 12f, preview.accent, true, 12))
         box.addView(sample, topParams(18))
-        dialogBuilder()
-            .setTitle("Предпросмотр темы")
-            .setView(box)
-            .setNegativeButton("Назад", null)
-            .setPositiveButton("Применить") { _, _ ->
-                getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
-                    .putString(BazAppearance.KEY_THEME, themeKey).apply()
-                applyPalette()
-                buildShell()
-                showTab(TAB_SETTINGS)
-            }
-            .show()
+        showAnimatedDialog(
+            dialogBuilder()
+                .setTitle("Предпросмотр темы")
+                .setView(box)
+                .setNegativeButton("Назад", null)
+                .setPositiveButton("Применить") { _, _ ->
+                    getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                        .putString(BazAppearance.KEY_THEME, themeKey).apply()
+                    applyAppearanceWithTransition()
+                }
+        )
     }
 
     private fun chooseAccent() {
@@ -1149,9 +1095,7 @@ class MainActivity : Activity() {
             .setItems(colors.map { it.first }.toTypedArray()) { _, which ->
                 getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
                     .putInt(BazAppearance.KEY_ACCENT, colors[which].second).apply()
-                applyPalette()
-                buildShell()
-                showTab(TAB_SETTINGS)
+                applyAppearanceWithTransition()
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -1213,9 +1157,7 @@ class MainActivity : Activity() {
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     if (selectedTab == TAB_SETTINGS) {
-                        applyPalette()
-                        buildShell()
-                        showTab(TAB_SETTINGS)
+                        applyAppearanceWithTransition()
                     }
                 }
             })
@@ -1235,6 +1177,13 @@ class MainActivity : Activity() {
         if (palette.isLight) android.R.style.Theme_Material_Light_Dialog_Alert
         else android.R.style.Theme_Material_Dialog_Alert
     )
+
+    private fun showAnimatedDialog(builder: AlertDialog.Builder): AlertDialog {
+        val dialog = builder.create()
+        dialog.show()
+        BazMotion.enter(dialog.window?.decorView, offsetPx = dp(5).toFloat(), durationMs = 190L)
+        return dialog
+    }
 
     // -------------------------------------------------------------------------
     // UI helpers
@@ -1261,6 +1210,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(11), 0, dp(10))
             setOnClickListener { click() }
         }
+        BazMotion.bindPressFeedback(row)
         row.addView(label(title, 15f, palette.primary, true))
         row.addView(label(description, 12f, palette.muted, false, 4))
         return row
@@ -1276,6 +1226,7 @@ class MainActivity : Activity() {
             minHeight = dp(50)
             setPadding(dp(15), dp(9), dp(15), dp(9))
             setOnClickListener { click() }
+            BazMotion.bindPressFeedback(this)
         }
 
     private fun compactAction(value: String, click: () -> Unit) =
@@ -1287,9 +1238,10 @@ class MainActivity : Activity() {
             background = rounded(palette.surface, 12)
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { click() }
+            BazMotion.bindPressFeedback(this)
         }
 
-    private fun iconButton(value: String, click: () -> Unit) =
+    private fun icon button(value: String, click: () -> Unit) =
         TextView(this).apply {
             text = value
             textSize = 21f
@@ -1298,6 +1250,7 @@ class MainActivity : Activity() {
             background = rounded(palette.raised, 14)
             setOnClickListener { click() }
             contentDescription = value
+            BazMotion.bindPressFeedback(this)
         }
 
     private fun textAction(value: String, color: Int, click: () -> Unit) =
@@ -1307,6 +1260,7 @@ class MainActivity : Activity() {
             setTextColor(color)
             setPadding(dp(2), dp(5), dp(2), dp(5))
             setOnClickListener { click() }
+            BazMotion.bindPressFeedback(this)
         }
 
     private fun smallAction(value: String, click: () -> Unit) =
@@ -1315,6 +1269,7 @@ class MainActivity : Activity() {
             textSize = 10f
             setTextColor(palette.accent)
             setOnClickListener { click() }
+            BazMotion.bindPressFeedback(this)
         }
 
     private fun label(
@@ -1362,6 +1317,18 @@ class MainActivity : Activity() {
 
     private fun open(target: Class<*>) {
         startActivity(Intent(this, target))
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+    }
+
+    private fun applyAppearanceWithTransition() {
+        BazMotion.fadeOut(rootFrame, durationMs = 135L) {
+            if (isFinishing || isDestroyed) return@fadeOut
+            applyPalette()
+            buildShell()
+            showTab(TAB_SETTINGS)
+            rootFrame.alpha = 0f
+            BazMotion.enter(rootFrame, offsetPx = 0f, durationMs = 230L)
+        }
     }
 
     private fun hideKeyboard() {
