@@ -83,7 +83,7 @@ class MusicPlaybackService : Service() {
                 setOnPreparedListener {
                     it.start()
                     session?.setMetadata(android.media.MediaMetadata.Builder()
-                        .putString(android.media.MediaMetadata.METADATA_TITLE, uri.lastPathSegment ?: "Локальный трек")
+                        .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, uri.lastPathSegment ?: "Локальный трек")
                         .build())
                     publishState(PlaybackState.STATE_PLAYING)
                     updateNotification(true)
