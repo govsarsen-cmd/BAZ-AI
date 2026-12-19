@@ -102,7 +102,7 @@ class VoiceLoopActivity : Activity() {
         PerfMonitor.initialize(this)
         speechOutput = AndroidSpeechOutput(this)
         speechOutput.onUtteranceRequested = { PerfMonitor.mark("tts_requested") }
-        speechOutput.onUtteranceStarted = { PerfMonitor.mark("tts_first_audio"); PerfMonitor.mark("ai_first_audio") }
+        speechOutput.onUtteranceStarted = { PerfMonitor.mark("ai_first_audio"); PerfMonitor.mark("tts_first_audio") }
         speechOutput.onSpeakingChanged = { speaking ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
