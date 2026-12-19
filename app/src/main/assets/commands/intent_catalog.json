@@ -692,5 +692,99 @@
       "выполни последовательность {name}",
       "активируй сценарий {name}"
     ]
+  },
+  {
+    "id": "MUSIC_OPEN",
+    "handler": "MUSIC_OPEN",
+    "patterns": [
+      "открой музыку",
+      "открой музыкальный плеер",
+      "включи музыку",
+      "запусти музыку",
+      "открой baz music"
+    ]
+  },
+  {
+    "id": "MUSIC_LOCAL",
+    "handler": "MUSIC_LOCAL",
+    "patterns": [
+      "включи музыку из телефона",
+      "включи локальную музыку",
+      "найди музыку на телефоне",
+      "открой мои аудиофайлы"
+    ]
+  },
+  {
+    "id": "MUSIC_SEARCH_YOUTUBE",
+    "handler": "MUSIC_SEARCH_YOUTUBE",
+    "patterns": [
+      "найди на youtube {query}",
+      "найди на ютубе {query}",
+      "найди музыку на youtube {query}",
+      "включи на youtube {query}"
+    ]
+  },
+  {
+    "id": "MUSIC_SEARCH_SPOTIFY",
+    "handler": "MUSIC_SEARCH_SPOTIFY",
+    "patterns": [
+      "найди в spotify {query}",
+      "найди в спотифай {query}",
+      "включи в spotify {query}"
+    ]
+  },
+  {
+    "id": "MUSIC_SEARCH_SOUNDCLOUD",
+    "handler": "MUSIC_SEARCH_SOUNDCLOUD",
+    "patterns": [
+      "найди в soundcloud {query}",
+      "найди в саундклауд {query}",
+      "включи в soundcloud {query}"
+    ]
+  },
+  {
+    "id": "MUSIC_PAUSE",
+    "handler": "MUSIC_PAUSE",
+    "patterns": [
+      "поставь музыку на паузу",
+      "пауза музыки",
+      "поставь на паузу"
+    ]
+  },
+  {
+    "id": "MUSIC_RESUME",
+    "handler": "MUSIC_RESUME",
+    "patterns": [
+      "продолжи музыку",
+      "продолжить воспроизведение",
+      "возобнови музыку"
+    ]
+  },
+  {
+    "id": "MUSIC_NEXT",
+    "handler": "MUSIC_NEXT",
+    "patterns": [
+      "следующий трек",
+      "следующая песня",
+      "включи следующий трек"
+    ]
+  },
+  {
+    "id": "MUSIC_PREVIOUS",
+    "handler": "MUSIC_PREVIOUS",
+    "patterns": [
+      "предыдущий трек",
+      "предыдущая песня",
+      "верни предыдущий трек"
+    ]
+  },
+  {
+    "id": "MUSIC_STOP",
+    "handler": "MUSIC_STOP",
+    "patterns": [
+      "останови музыку",
+      "выключи музыку",
+      "останови воспроизведение"
+    ]
   }
 ]
