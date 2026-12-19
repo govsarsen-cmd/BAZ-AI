@@ -185,6 +185,7 @@ class BazHomeActivity : ComponentActivity() {
                     onDeveloper = { startActivity(Intent().setClassName(this, "com.bazassistant.app.MainActivity")) },
                     onAiSettings = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity")) },
                     onMusic = { startActivity(Intent().setClassName(this, "com.bazassistant.app.music.MusicActivity")) },
+                    onGeminiLive = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.GeminiLiveActivity")) },
                     onInfo = { infoDialog = it },
                     pipelineState = pipelineState,
                     audioLevel = (pipelineState as? AssistantUiState.Listening)?.level ?: 0f,
@@ -244,6 +245,7 @@ private fun BazRoot(
     onDeveloper: () -> Unit,
     onAiSettings: () -> Unit,
     onMusic: () -> Unit,
+    onGeminiLive: () -> Unit,
     onInfo: (String) -> Unit,
     pipelineState: AssistantUiState,
     audioLevel: Float,
@@ -297,6 +299,7 @@ private fun BazRoot(
                 onCommands = { onCommandsOpen(true) },
                 onSettings = { onPage(BazPage.SETTINGS) },
                 onMusic = onMusic,
+                onGeminiLive = onGeminiLive,
                 onSuggestion = onSubmitText
             )
             BazPage.SETTINGS -> BazSettingsScreen(
@@ -372,6 +375,7 @@ private fun HomeScreen(
     onCommands: () -> Unit,
     onSettings: () -> Unit,
     onMusic: () -> Unit,
+    onGeminiLive: () -> Unit,
     onSuggestion: (String) -> Unit
 ) {
     val modelMissing = status.contains("нет модели", true) || status.contains("нет словаря", true) || status.contains("не найдена", true) || status.contains("не установлена", true)
@@ -531,6 +535,14 @@ private fun HomeScreen(
                 OutlinedButton(onClick = onCommands, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = CircleShape) {
                     Text("Что я умею")
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onGeminiLive,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Text("Gemini Live · разговор в реальном времени")
             }
         }
     }
