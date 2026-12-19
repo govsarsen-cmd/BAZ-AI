@@ -25,7 +25,7 @@ import com.bazassistant.app.R
  */
 object BazTokens {
     object Color {
-        val CleanAccent = androidx.compose.ui.graphics.Color(0xFF0A84FF)
+        val CleanAccent = androidx.compose.ui.graphics.Color(0xFF0068CC)
         val Success = androidx.compose.ui.graphics.Color(0xFF34C759)
         val Error = androidx.compose.ui.graphics.Color(0xFFFF3B30)
         val CleanLightBackground = androidx.compose.ui.graphics.Color(0xFFF2F2F7)
