@@ -38,7 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawOutline
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -639,11 +639,16 @@ private fun BazOrb(
                     // Compose's BorderModifierNode can throw when this animated
                     // shape is measured with a zero-sized layout during startup.
                     if (size.width > 0f && size.height > 0f) {
-                        drawOutline(
-                            orbShape.createOutline(size, layoutDirection, this),
-                            Color.White.copy(alpha = 0.34f),
-                            style = Stroke(width = 1.dp.toPx())
-                        )
+                        val borderColor = Color.White.copy(alpha = 0.34f)
+                        val borderStroke = Stroke(width = 1.dp.toPx())
+                        if (cleanStyle) {
+                            drawCircle(color = borderColor, style = borderStroke)
+                        } else {
+                            val outline = orbShape.createOutline(size, layoutDirection, this)
+                            if (outline is Outline.Generic) {
+                                drawPath(outline.path, color = borderColor, style = borderStroke)
+                            }
+                        }
                     }
                 }
                 .padding(10.dp),
