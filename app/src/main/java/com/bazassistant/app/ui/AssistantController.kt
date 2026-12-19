@@ -84,6 +84,7 @@ class AssistantController(
     @Volatile private var speechEndedAt = 0L
     @Volatile private var textReadyAt = 0L
     @Volatile private var answerReadyAtElapsed = 0L
+    @Volatile private var requestGeneration = 0L
 
     // These paths deliberately match GigaAmTestActivity and VoiceLoopActivity.
     private val modelFile = File(appContext.filesDir, "models/gigaam-v4/model.int8.onnx")
@@ -196,12 +197,14 @@ class AssistantController(
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
         mutableTranscript.value = phrase
+        speechEndedAt = 0L
         textReadyAt = SystemClock.elapsedRealtime()
         post { if (!closed) listener.onTranscript(phrase) }
         worker.execute { dispatchRecognizedText(phrase) }
     }
 
     fun cancelRequest() {
+        requestGeneration += 1
         activeAiCall?.cancel()
         activeAiCall = null
         speechOutput.stop()
@@ -413,6 +416,7 @@ class AssistantController(
 
     private fun requestCloudAnswer(userText: String) {
         transition(AssistantUiEvent.CloudStarted)
+        val requestId = ++requestGeneration
         if (AiPrivacy.looksSensitive(userText)) {
             deliverAnswer("Похоже, в запросе есть личные или секретные данные. Я не отправил его в облако.")
             return
@@ -440,7 +444,7 @@ class AssistantController(
         val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
         emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.")
         try {
-            activeAiCall = aiClient.stream(
+            val request = aiClient.stream(
                 provider = provider,
                 model = selection.model,
                 credentials = credentials,
@@ -448,6 +452,7 @@ class AssistantController(
                 userMessage = userText,
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
+                        if (closed || requestId != requestGeneration) return
                         answer.append(text)
                         val partial = answer.toString()
                         mutableAnswer.value = partial
@@ -455,6 +460,7 @@ class AssistantController(
                     }
 
                     override fun onComplete() {
+                        if (closed || requestId != requestGeneration) return
                         activeAiCall = null
                         val fullAnswer = answer.toString().trim()
                         if (fullAnswer.isBlank()) {
@@ -470,11 +476,13 @@ class AssistantController(
                     }
 
                     override fun onError(message: String) {
+                        if (closed || requestId != requestGeneration) return
                         activeAiCall = null
                         deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message")
                     }
                 }
             )
+            if (requestId == requestGeneration) activeAiCall = request else request.cancel()
         } catch (error: Exception) {
             activeAiCall = null
             deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
@@ -501,6 +509,7 @@ class AssistantController(
     }
 
     fun clearConversation() {
+        requestGeneration += 1
         synchronized(historyLock) { aiHistory.clear() }
         activeAiCall?.cancel()
         activeAiCall = null
