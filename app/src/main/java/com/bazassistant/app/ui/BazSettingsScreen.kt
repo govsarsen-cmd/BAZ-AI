@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bazassistant.app.BuildConfig
 import com.bazassistant.app.ai.AiCredentialStore
 import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProviderSettings
@@ -44,6 +43,7 @@ fun BazSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val versionName = remember(context) { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "неизвестна" }
     val speech = remember { AndroidSpeechOutput(context.applicationContext) }
     var ttsReady by remember { mutableStateOf(speech.isReady()) }
     var engines by remember { mutableStateOf(speech.availableEngines()) }
@@ -178,7 +178,7 @@ fun BazSettingsScreen(
 
         SettingsHeading("О ПРИЛОЖЕНИИ")
         SettingsPanel {
-            Text("БАЗ · версия ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
+            Text("БАЗ · версия $versionName", fontWeight = FontWeight.SemiBold)
             Text("GigaAM — MIT License", fontSize = 12.sp)
             Text("Silero VAD — CC BY-NC-SA 4.0", fontSize = 12.sp)
             Text("sherpa-onnx — Apache License 2.0", fontSize = 12.sp)
