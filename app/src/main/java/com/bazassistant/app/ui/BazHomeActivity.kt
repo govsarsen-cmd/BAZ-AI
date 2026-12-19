@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +33,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -48,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.cos
+import kotlin.math.sin
 import com.bazassistant.app.ai.AiPrivacy
 
 private val BazBlue = Color(0xFF0068CC)
@@ -504,6 +508,42 @@ private fun BazOrb(
         OrbState.SPEAKING -> listOf(Color(0xFF62D7B2), Color(0xFF3188E8), Color(0xFF8A9BFF))
         OrbState.ERROR -> listOf(Color(0xFFFF9A8D), Color(0xFFE65362), Color(0xFFB77AFF))
     }
+    val cleanStyle = style == BazStyle.CLEAN
+    val morphTarget = if (cleanStyle || reduceMotion) 0f else when (state) {
+        OrbState.IDLE, OrbState.LOADING -> 0f
+        OrbState.LISTENING -> 1f
+        OrbState.THINKING -> 1.45f
+        OrbState.SPEAKING -> 2f
+        OrbState.ERROR -> 0.6f
+    }
+    val morph by animateFloatAsState(
+        targetValue = morphTarget,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "baz-orb-morph"
+    )
+    val materialMorphShape = remember(morph) {
+        GenericShape { size, _ ->
+            val path = Path()
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val base = size.minDimension * 0.5f
+            val cookie = morph.coerceIn(0f, 1f)
+            val clover = (morph - 1f).coerceIn(0f, 1f)
+            for (step in 0..144) {
+                val angle = (step / 144f) * (Math.PI * 2.0)
+                val radius = base * (1f + 0.045f * cookie * cos((angle * 12.0).toFloat()) +
+                    0.14f * clover * cos((angle * 6.0).toFloat()))
+                val x = cx + cos(angle).toFloat() * radius
+                val y = cy + sin(angle).toFloat() * radius
+                if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+        }
+    }
+    val orbShape = if (cleanStyle) CircleShape else materialMorphShape
+    val orbBrush = if (cleanStyle) Brush.linearGradient(colors) else Brush.linearGradient(
+        listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer)
+    )
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -517,15 +557,14 @@ private fun BazOrb(
                 center = center
             )
         }
-        val cleanStyle = style == BazStyle.CLEAN
         Box(
             Modifier
                 .fillMaxSize(0.78f)
                 .graphicsLayer(scaleX = pulse, scaleY = pulse)
                 .shadow(22.dp, CircleShape)
-                .clip(if (cleanStyle) CircleShape else RoundedCornerShape(35))
-                .background(Brush.linearGradient(colors))
-                .border(1.dp, Color.White.copy(alpha = 0.34f), if (cleanStyle) CircleShape else RoundedCornerShape(35))
+                .clip(orbShape)
+                .background(orbBrush, orbShape)
+                .border(1.dp, Color.White.copy(alpha = 0.34f), orbShape)
                 .padding(10.dp),
             contentAlignment = Alignment.Center
         ) {
