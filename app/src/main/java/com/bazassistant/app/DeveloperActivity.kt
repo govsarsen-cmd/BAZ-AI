@@ -106,7 +106,10 @@ class DeveloperActivity : Activity() {
             startActivity(Intent(this, SystemControlCenterActivity::class.java))
         }.withTop(14))
         root.addView(makeButton("ГОЛОСОВОЙ РЕЖИМ · STAGE 5", palette.accent) {
-            startActivity(Intent(this, VoiceLoopActivity::class.java))
+            val voiceIntent = Intent(this, VoiceLoopActivity::class.java).apply {
+                putExtra(VoiceLoopActivity.EXTRA_DEVELOPER_PANEL, true)
+            }
+            startActivity(voiceIntent)
         }.withTop(14))
         root.addView(makeButton("ТЕСТ РАСПОЗНАВАНИЯ GIGAAM-v4", palette.accent) {
             startActivity(Intent(this, GigaAmTestActivity::class.java))
