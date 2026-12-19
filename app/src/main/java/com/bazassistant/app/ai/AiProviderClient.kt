@@ -113,10 +113,17 @@ class AiProviderClient(context: Context? = null) {
 
         val requestBuilder = Request.Builder()
             .url(endpoint)
-            .header("Authorization", "Bearer ${credentials.apiKey}")
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+
+        // Google AI Studio authorization keys (AQ.*) must be sent as API keys,
+        // not as OAuth Bearer tokens. Other OpenAI-compatible providers use Bearer.
+        if (provider == AiProvider.GEMINI) {
+            requestBuilder.header("x-goog-api-key", credentials.apiKey)
+        } else {
+            requestBuilder.header("Authorization", "Bearer ${credentials.apiKey}")
+        }
 
         if (provider == AiProvider.OPENROUTER) {
             requestBuilder
