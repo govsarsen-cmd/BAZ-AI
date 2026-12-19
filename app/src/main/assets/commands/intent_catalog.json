@@ -15,9 +15,9 @@
   {"id":"STORAGE_STATUS","handler":"STORAGE_STATUS","patterns":["сколько свободной памяти","сколько памяти свободно","сколько места осталось","проверь память телефона"]},
   {"id":"DEVICE_INFO","handler":"DEVICE_INFO","patterns":["расскажи о телефоне","информация о телефоне","что за телефон","покажи характеристики телефона"]},
   {"id":"DATE_TODAY","handler":"DATE_TODAY","patterns":["какая сегодня дата","какое сегодня число","назови сегодняшнюю дату"]},
-  {"id":"TIME_NOW","handler":"TIME_NOW","patterns":["который час","сколько сейчас времени","назови время"]},
+  {"id":"TIME_NOW","handler":"TIME_NOW","patterns":["который час","сколько времени","сколько сейчас времени","назови время"]},
   {"id":"DATE_ADD_DAYS","handler":"DATE_ADD_DAYS","patterns":["какая дата будет через {days} дней","какое число будет через {days} дня","какое число будет через {days} день"]},
-  {"id":"WEEKDAY_QUERY","handler":"WEEKDAY_QUERY","patterns":["какой день недели будет {date}","какой день недели {date}","день недели {date}"]},
+  {"id":"WEEKDAY_QUERY","handler":"WEEKDAY_QUERY","patterns":["какой день недели будет {date}","какой день недели {date}","день недели {date}","что за день недели {date}"]},
   {"id":"CALCULATE","handler":"CALCULATE","patterns":["посчитай {expression}","вычисли {expression}","сколько будет {expression}","сколько получится {expression}"]},
-  {"id":"RANDOM_NUMBER","handler":"RANDOM_NUMBER","patterns":["случайное число от {range}","назови случайное число от {range}","сгенерируй число от {range}"]}
+  {"id":"RANDOM_NUMBER","handler":"RANDOM_NUMBER","patterns":["случайное число от {range}","назови случайное число от {range}","сгенерируй число от {range}","выдай число от {range}"]}
 ]
