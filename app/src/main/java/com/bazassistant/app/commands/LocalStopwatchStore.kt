@@ -1,0 +1,96 @@
+package com.bazassistant.app.commands
+
+import android.content.Context
+import org.json.JSONArray
+
+data class StopwatchSnapshot(
+    val running: Boolean,
+    val elapsedMs: Long,
+    val laps: List<Long>
+)
+
+/** Stopwatch state survives Activity recreation and process restarts. */
+class LocalStopwatchStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun start(): Boolean {
+        if (prefs.getBoolean(KEY_RUNNING, false)) return false
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, true)
+            .putLong(KEY_STARTED_AT, System.currentTimeMillis())
+            .apply()
+        return true
+    }
+
+    @Synchronized
+    fun stop(): Long? {
+        if (!prefs.getBoolean(KEY_RUNNING, false)) return null
+        val elapsed = currentElapsed()
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, false)
+            .putLong(KEY_ACCUMULATED, elapsed)
+            .remove(KEY_STARTED_AT)
+            .apply()
+        return elapsed
+    }
+
+    @Synchronized
+    fun lap(): Long? {
+        if (!prefs.getBoolean(KEY_RUNNING, false)) return null
+        val elapsed = currentElapsed()
+        val laps = readLaps().toMutableList()
+        if (laps.size >= MAX_LAPS) return null
+        laps += elapsed
+        writeLaps(laps)
+        return elapsed
+    }
+
+    @Synchronized
+    fun reset() {
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, false)
+            .putLong(KEY_ACCUMULATED, 0L)
+            .remove(KEY_STARTED_AT)
+            .putString(KEY_LAPS, "[]")
+            .apply()
+    }
+
+    @Synchronized
+    fun snapshot(): StopwatchSnapshot =
+        StopwatchSnapshot(
+            running = prefs.getBoolean(KEY_RUNNING, false),
+            elapsedMs = currentElapsed(),
+            laps = readLaps()
+        )
+
+    private fun currentElapsed(): Long {
+        val accumulated = prefs.getLong(KEY_ACCUMULATED, 0L)
+        if (!prefs.getBoolean(KEY_RUNNING, false)) return accumulated
+        val startedAt = prefs.getLong(KEY_STARTED_AT, 0L)
+        if (startedAt <= 0L) return accumulated
+        return accumulated + (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+    }
+
+    private fun readLaps(): List<Long> = runCatching {
+        val array = JSONArray(prefs.getString(KEY_LAPS, "[]") ?: "[]")
+        (0 until array.length()).mapNotNull { index ->
+            array.optLong(index).takeIf { it >= 0L }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun writeLaps(laps: List<Long>) {
+        val array = JSONArray()
+        laps.forEach(array::put)
+        prefs.edit().putString(KEY_LAPS, array.toString()).apply()
+    }
+
+    companion object {
+        private const val PREFS = "baz_local_stopwatch"
+        private const val KEY_RUNNING = "running"
+        private const val KEY_STARTED_AT = "started_at"
+        private const val KEY_ACCUMULATED = "accumulated_ms"
+        private const val KEY_LAPS = "laps"
+        private const val MAX_LAPS = 100
+    }
+}
