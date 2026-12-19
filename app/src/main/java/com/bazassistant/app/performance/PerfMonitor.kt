@@ -122,7 +122,7 @@ object PerfMonitor {
                     val value = record.relativeTimesMs[event]
                     fields += if (value == null) "" else String.format(Locale.US, "%.3f", value)
                 }
-                append(fields.joinToString(",")).append('\\n')
+                append(fields.joinToString(",")).append('\n')
             }
         }
     }
