@@ -102,6 +102,9 @@ class AssistantController(
             post {
                 if (!closed) {
                     listener.onSpeakingChanged(speaking)
+                    if (speaking) {
+                        mutableDebugTimings.value = mutableDebugTimings.value + ("sound_started_after_answer_ms" to SystemClock.elapsedRealtime())
+                    }
                     transition(if (speaking) AssistantUiEvent.OutputStarted else AssistantUiEvent.OutputFinished)
                 }
             }
@@ -135,15 +138,18 @@ class AssistantController(
     fun startListening() {
         if (closed || listening) return
         if (!hasMicrophonePermission()) {
+            transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
             emitState("Нужно разрешение на микрофон.")
             return
         }
         if (!modelFile.isFile || modelFile.length() <= 100_000_000L ||
             !tokensFile.isFile || tokensFile.length() < 100L) {
+            transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, "Сначала установи GigaAM-v4 и tokens.txt через режим разработчика."))
             emitState("Сначала установи GigaAM-v4 и tokens.txt через режим разработчика.")
             return
         }
         if (!vadFile.isFile || vadFile.length() !in 50_000L..2_000_000L) {
+            transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, "Не найдена модель Silero VAD."))
             emitState("Не найдена модель Silero VAD. Выбери её в режиме разработчика.")
             return
         }
@@ -188,6 +194,7 @@ class AssistantController(
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
         mutableTranscript.value = phrase
+        textReadyAt = SystemClock.elapsedRealtime()
         post { if (!closed) listener.onTranscript(phrase) }
         worker.execute { dispatchRecognizedText(phrase) }
     }
@@ -319,6 +326,7 @@ class AssistantController(
         transition(AssistantUiEvent.SpeechEnded)
         val samples = speechSamples
         if (samples == null || samples.size < MIN_SPEECH_SAMPLES) {
+            transition(AssistantUiEvent.Reset)
             emitState(
                 if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче."
                 else "Речь не обнаружена. Нажми кнопку и повтори.",
@@ -476,8 +484,10 @@ class AssistantController(
             mutableAnswer.value = text
             listener.onAnswer(text)
             listener.onState("Готово · ${speechOutput.engineLabel}")
+            val answerReadyAt = SystemClock.elapsedRealtime()
             val chunks = SentenceChunker.split(text)
             if (chunks.isNotEmpty()) {
+                mutableDebugTimings.value = mutableDebugTimings.value + ("answer_ready_after_speech_ms" to (answerReadyAt - speechEndedAt).coerceAtLeast(0L))
                 speechOutput.speak(chunks.first())
                 chunks.drop(1).forEach { speechOutput.enqueue(it) }
             } else transition(AssistantUiEvent.OutputFinished)
@@ -496,6 +506,12 @@ class AssistantController(
     }
 
     private fun emitError(text: String) {
+        val kind = when {
+            text.contains("ASR", ignoreCase = true) -> AssistantErrorKind.ASR
+            text.contains("микрофон", ignoreCase = true) || text.contains("VAD", ignoreCase = true) -> AssistantErrorKind.MICROPHONE
+            else -> AssistantErrorKind.INTERNAL
+        }
+        transition(AssistantUiEvent.Failed(kind, text))
         post {
             if (!closed) {
                 listener.onError(text)
