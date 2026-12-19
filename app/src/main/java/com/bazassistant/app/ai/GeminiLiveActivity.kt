@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Live API; audio is held in memory only and is never written to disk.
  */
 class GeminiLiveActivity : ComponentActivity() {
-    private val credentials by lazy { AiCredentialStore(this).read(AiProvider.GEMINI) }
+    private var credentials: AiProviderCredentials? = null
     private val http by lazy {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -61,7 +61,17 @@ class GeminiLiveActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        credentials = AiCredentialStore(this).read(AiProvider.GEMINI)
         buildScreen()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        credentials = AiCredentialStore(this).read(AiProvider.GEMINI)
+        startButton?.isEnabled = credentials != null && !running.get()
+        if (credentials == null && !running.get()) {
+            setStatus("Сначала добавь API-ключ Google Gemini в настройках провайдера.")
+        }
     }
 
     private fun buildScreen() {
@@ -162,6 +172,11 @@ class GeminiLiveActivity : ComponentActivity() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val message = JSONObject(text)
+                    val apiError = message.optJSONObject("error")
+                    if (apiError != null) {
+                        disconnectLive("Gemini Live: " + apiError.optString("message", "ошибка API"))
+                        return
+                    }
                     if (message.has("setupComplete")) {
                         setupComplete = true
                         running.set(true)
