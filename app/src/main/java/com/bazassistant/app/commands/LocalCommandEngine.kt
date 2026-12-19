@@ -77,6 +77,16 @@ class LocalCommandEngine(context: Context) {
                 else -> outcome(false, "Не удалось открыть ${app.label}.", "Не удалось открыть ${app.label}.")
             }
         }
+        register("MUSIC_OPEN") { openMusic() }
+        register("MUSIC_LOCAL") { openMusic() }
+        register("MUSIC_SEARCH_YOUTUBE") { match -> openMusic(match.slots["query"].orEmpty(), com.bazassistant.app.music.MusicActivity.SOURCE_YOUTUBE) }
+        register("MUSIC_SEARCH_SPOTIFY") { match -> openMusic(match.slots["query"].orEmpty(), com.bazassistant.app.music.MusicActivity.SOURCE_SPOTIFY) }
+        register("MUSIC_SEARCH_SOUNDCLOUD") { match -> openMusic(match.slots["query"].orEmpty(), com.bazassistant.app.music.MusicActivity.SOURCE_SOUNDCLOUD) }
+        register("MUSIC_PAUSE") { musicControl(com.bazassistant.app.music.MusicPlaybackService.ACTION_PAUSE, "Ставлю музыку на паузу.") }
+        register("MUSIC_RESUME") { musicControl(com.bazassistant.app.music.MusicPlaybackService.ACTION_RESUME, "Продолжаю воспроизведение.") }
+        register("MUSIC_NEXT") { musicControl(com.bazassistant.app.music.MusicPlaybackService.ACTION_NEXT, "Следующий трек.") }
+        register("MUSIC_PREVIOUS") { musicControl(com.bazassistant.app.music.MusicPlaybackService.ACTION_PREVIOUS, "Предыдущий трек.") }
+        register("MUSIC_STOP") { musicControl(com.bazassistant.app.music.MusicPlaybackService.ACTION_STOP, "Останавливаю музыку.") }
         register("VOLUME_SET") { match -> setVolumePercent(match.slots["level"].orEmpty()) }
         register("OPEN_SETTINGS") { openSystemSettings(Settings.ACTION_SETTINGS, "системные настройки") }
         register("OPEN_WIFI_SETTINGS") { openSystemSettings(Settings.ACTION_WIFI_SETTINGS, "настройки Wi-Fi") }
@@ -230,6 +240,30 @@ class LocalCommandEngine(context: Context) {
             }
         } catch (_: Exception) {
             outcome(false, "Не удалось открыть $label.", "Не удалось открыть $label.")
+        }
+    }
+
+    private fun openMusic(query: String = "", source: String = com.bazassistant.app.music.MusicActivity.SOURCE_YOUTUBE): CommandOutcome {
+        return try {
+            val intent = Intent(appContext, com.bazassistant.app.music.MusicActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (query.isNotBlank()) intent.putExtra(com.bazassistant.app.music.MusicActivity.EXTRA_QUERY, query)
+            intent.putExtra(com.bazassistant.app.music.MusicActivity.EXTRA_SOURCE, source)
+            appContext.startActivity(intent)
+            outcome(true, "Открываю BAZ Music.", "Открываю BAZ Music.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось открыть музыкальный раздел.", "Не удалось открыть музыкальный раздел.")
+        }
+    }
+
+    private fun musicControl(action: String, message: String): CommandOutcome {
+        return try {
+            appContext.startService(
+                Intent(appContext, com.bazassistant.app.music.MusicPlaybackService::class.java).setAction(action)
+            )
+            outcome(true, message, message)
+        } catch (_: Exception) {
+            outcome(false, "Не удалось выполнить управление музыкой.", "Не удалось управлять музыкой.")
         }
     }
 
