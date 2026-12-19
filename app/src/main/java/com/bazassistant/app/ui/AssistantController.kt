@@ -103,6 +103,7 @@ class AssistantController(
             post {
                 if (!closed) {
                     listener.onSpeakingChanged(speaking)
+                    listener.onState(if (speaking) "Озвучиваю ответ…" else "Готово", false)
                     if (speaking) {
                         mutableDebugTimings.value = mutableDebugTimings.value + ("sound_started_after_answer_ms" to (SystemClock.elapsedRealtime() - answerReadyAtElapsed).coerceAtLeast(0L))
                     }
@@ -385,6 +386,7 @@ class AssistantController(
 
             if (closed) return
             if (recognized.isBlank()) {
+                transition(AssistantUiEvent.Reset)
                 emitState("Не удалось распознать слова. Попробуй ещё раз.")
                 return
             }
@@ -401,6 +403,7 @@ class AssistantController(
     private fun dispatchRecognizedText(userText: String) {
         if (closed) return
         transition(AssistantUiEvent.LocalCommandStarted)
+        emitState("Выполняю локальную команду…")
         val outcome = commandEngine.execute(userText)
         if (outcome.handled) {
             mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
