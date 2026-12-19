@@ -180,4 +180,10 @@ class AndroidSpeechOutput(context: Context) {
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
         return current.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
     }
+
+    private companion object {
+        const val VOICE_PREFS = "baz_voice_preferences"
+        const val KEY_SPEECH_RATE = "speech_rate"
+        const val KEY_TTS_ENGINE = "tts_engine"
+    }
 }
