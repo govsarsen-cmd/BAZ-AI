@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.bazassistant.app.ai.AiPrivacy
 
 private val BazBlue = Color(0xFF0068CC)
+private val BazAccent = Color(0xFF0A84FF)
 private val BazGreen = Color(0xFF34C759)
 private val BazRed = Color(0xFFFF3B30)
 private val BazMuted = Color(0xFF8E8E93)
@@ -445,7 +446,7 @@ private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion:
                     style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
-            Text("Б", color = Color.White, fontSize = 78.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.SansSerif)
+            Text("Б", color = Color.White, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 78.sp, lineHeight = 82.sp), fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -459,7 +460,7 @@ private fun MicDock(listening: Boolean, speaking: Boolean, onClick: () -> Unit) 
         ) {
             Box(
                 Modifier.size(66.dp).shadow(10.dp, CircleShape).clip(CircleShape)
-                    .background(if (listening) Color(0xFF1E9B71) else BazBlue)
+                    .background(if (listening) Color(0xFF1E9B71) else BazAccent)
                     .clickable(onClick = onClick),
                 contentAlignment = Alignment.Center
             ) {
