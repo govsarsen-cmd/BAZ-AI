@@ -158,7 +158,8 @@ class MainActivity : Activity() {
         navItems = listOf(
             navigationItem("⌂", "Главная", TAB_HOME),
             navigationItem("◷", "Чаты", TAB_CHATS),
-            navigationItem("⚙", "Настройки", TAB_SETTINGS)
+            navigationItem("⚙", "Настройки", TAB_SETTINGS),
+            navigationItem("♫", "Музыка", TAB_MUSIC)
         )
         navItems.forEach { navigation.addView(it, LinearLayout.LayoutParams(0, dp(58), 1f)) }
         shell.addView(navigation)
@@ -242,7 +243,11 @@ class MainActivity : Activity() {
     }
 
     private fun showTab(tab: Int) {
-        selectedTab = tab.coerceIn(TAB_HOME, TAB_SETTINGS)
+        selectedTab = tab.coerceIn(TAB_HOME, TAB_MUSIC)
+        if (selectedTab == TAB_MUSIC) {
+            selectedTab = TAB_HOME
+            open(com.bazassistant.app.music.MusicActivity::class.java)
+        }
         getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
             .putInt(KEY_TAB, selectedTab).apply()
         updateNavigation()
@@ -1427,6 +1432,7 @@ class MainActivity : Activity() {
         private const val TAB_HOME = 0
         private const val TAB_CHATS = 1
         private const val TAB_SETTINGS = 2
+        private const val TAB_MUSIC = 3
         private const val KEY_TAB = "selected_tab"
         private const val KEY_DEV_MODE = "developer_mode_enabled"
         private const val REQUEST_WALLPAPER = 9201
