@@ -16,7 +16,8 @@ data class IntentDefinition(
 data class IntentMatch(
     val definition: IntentDefinition,
     val slots: Map<String, String>,
-    val normalizedText: String
+    val normalizedText: String,
+    val specificity: Int = 0
 )
 
 fun interface LocalCommandHandler {
@@ -34,24 +35,34 @@ class IntentCatalog private constructor(private val definitions: List<IntentDefi
             .filter { it.enabled }
             .flatMap { definition -> definition.patterns.asSequence().map { definition to it } }
             .mapNotNull { (definition, pattern) -> matchPattern(definition, pattern, text) }
-            .sortedByDescending { candidate ->
-                candidate.definition.patterns.maxOfOrNull { normalize(it).substringBefore('{').trim().length } ?: 0
-            }
+            .sortedByDescending { candidate -> candidate.specificity }
             .firstOrNull()
     }
 
     private fun matchPattern(definition: IntentDefinition, rawPattern: String, text: String): IntentMatch? {
         val pattern = normalize(rawPattern)
         val slotRegex = Regex("\\{([a-zA-Z0-9_]+)}")
-        val slot = slotRegex.find(pattern)
-        if (slot == null) {
-            return if (text == pattern) IntentMatch(definition, emptyMap(), text) else null
+        val slotNames = mutableListOf<String>()
+        val regex = StringBuilder("^")
+        var cursor = 0
+
+        slotRegex.findAll(pattern).forEach { slot ->
+            regex.append(Regex.escape(pattern.substring(cursor, slot.range.first)))
+            regex.append("(.+?)")
+            slotNames += slot.groupValues[1]
+            cursor = slot.range.last + 1
         }
-        val prefix = pattern.substring(0, slot.range.first).trim()
-        if (!text.startsWith(prefix)) return null
-        val value = text.removePrefix(prefix).trim()
-        if (value.isBlank()) return null
-        return IntentMatch(definition, mapOf(slot.groupValues[1] to value), text)
+        regex.append(Regex.escape(pattern.substring(cursor)))
+        regex.append(36.toChar())
+
+        val match = Regex(regex.toString()).matchEntire(text) ?: return null
+        val slots = slotNames.mapIndexed { index, name ->
+            name to match.groupValues[index + 1].trim()
+        }.toMap()
+        if (slots.values.any { it.isBlank() }) return null
+
+        val specificity = pattern.replace(slotRegex, "").length
+        return IntentMatch(definition, slots, text, specificity)
     }
 
     companion object {
@@ -75,7 +86,7 @@ class IntentCatalog private constructor(private val definitions: List<IntentDefi
             Normalizer.normalize(raw, Normalizer.Form.NFKC)
                 .lowercase(Locale.ROOT)
                 .replace('ё', 'е')
-                .replace(Regex("[^\\p{L}\\p{N}{}\\s]"), " ")
+                .replace(Regex("[^\\p{L}\\p{N}{}+*/%().,\\-\\s]"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
     }
