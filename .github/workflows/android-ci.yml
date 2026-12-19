@@ -8,6 +8,7 @@ on:
     branches:
       - feature/extensible-local-command-engine
       - feature/device-control-center
+      - feature/premium-redesign-with-developer-mode
 
 permissions:
   contents: read
