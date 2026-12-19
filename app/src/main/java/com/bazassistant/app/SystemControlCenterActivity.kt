@@ -11,6 +11,7 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.app.NotificationManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
@@ -27,7 +28,6 @@ class SystemControlCenterActivity : Activity() {
     private lateinit var capabilityText: TextView
     private lateinit var brightnessLabel: TextView
     private lateinit var brightnessSeek: SeekBar
-    private var updatingBrightness = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -173,7 +173,7 @@ class SystemControlCenterActivity : Activity() {
             "Внутреннее хранилище: $storage"
         capabilityText.text =
             "Изменение яркости: ${if (Settings.System.canWrite(this)) "разрешено" else "нужно разрешение"}\n" +
-            "Уведомления БАЗ: ${if (androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) "включены" else "отключены"}\n" +
+            "Уведомления БАЗ: ${if ((getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()) "включены" else "отключены"}\n" +
             "Wi-Fi и Bluetooth: доступны системные экраны; прямое переключение ограничено Android."
     }
 
@@ -182,11 +182,9 @@ class SystemControlCenterActivity : Activity() {
         val current = runCatching {
             Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
         }.getOrDefault(128).coerceIn(1, 255)
-        updatingBrightness = true
         brightnessSeek.progress = current
         brightnessSeek.isEnabled = allowed
         brightnessLabel.text = if (allowed) "Яркость: $current / 255" else "Яркость: $current / 255 · требуется разрешение"
-        updatingBrightness = false
     }
 
     private fun formatBytes(value: Long): String {
