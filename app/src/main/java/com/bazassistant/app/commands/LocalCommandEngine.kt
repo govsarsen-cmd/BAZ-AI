@@ -72,7 +72,7 @@ class LocalCommandEngine(context: Context) {
         register("APP_LAUNCH") { match ->
             val query = match.slots["app"].orEmpty()
             when (val resolution = appResolver.resolveDetailed(query)) {
-                AppResolution.Found -> if (appResolver.launch(resolution.app)) {
+                is AppResolution.Found -> if (appResolver.launch(resolution.app)) {
                     outcome(true, "Открываю ${resolution.app.label}.", "Открываю ${resolution.app.label}.")
                 } else outcome(false, "Не удалось открыть ${resolution.app.label}.", "Не удалось открыть ${resolution.app.label}.")
                 is AppResolution.Ambiguous -> {
