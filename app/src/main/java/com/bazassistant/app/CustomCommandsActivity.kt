@@ -17,6 +17,7 @@ import com.bazassistant.app.commands.LocalCommandEngine
 
 /** UI for creating, editing and deleting personal voice shortcuts. */
 class CustomCommandsActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     private lateinit var store: CustomVoiceCommandStore
     private lateinit var engine: LocalCommandEngine
     private lateinit var phraseInput: EditText
@@ -26,6 +27,7 @@ class CustomCommandsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BazAppearance.applySystemBars(this)
         title = "BAZ · Мои команды"
         store = CustomVoiceCommandStore(this)
         engine = LocalCommandEngine(this)
@@ -37,58 +39,58 @@ class CustomCommandsActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(24))
-            setBackgroundColor(Color.rgb(12, 19, 33))
+            setBackgroundColor(palette.background)
         }
-        root.addView(label("МОИ ГОЛОСОВЫЕ КОМАНДЫ", 22f, Color.WHITE, true))
+        root.addView(label("МОИ ГОЛОСОВЫЕ КОМАНДЫ", 22f, palette.primary, true))
         root.addView(label(
             "Придумай фразу и добавь до шести действий. Каждое действие — отдельная строка. " +
                 "Команды сохраняются на этом телефоне и работают без интернета.",
-            14f, 0xFFD2DAE7.toInt(), false, 8
+            14f, palette.muted, false, 8
         ))
 
-        root.addView(label("ФРАЗА ДЛЯ ЗАПУСКА", 12f, 0xFF91AED8.toInt(), true, 20))
+        root.addView(label("ФРАЗА ДЛЯ ЗАПУСКА", 12f, palette.accent, true, 20))
         phraseInput = EditText(this).apply {
             hint = "например: я дома"
-            setTextColor(Color.WHITE)
-            setHintTextColor(0xFF9AAAC0.toInt())
+            setTextColor(palette.primary)
+            setHintTextColor(palette.muted)
             setSingleLine(true)
             textSize = 16f
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(0xFF26384F.toInt())
+            setBackgroundColor(palette.raised)
         }
         root.addView(phraseInput, params(8))
 
-        root.addView(label("ДЕЙСТВИЯ (КАЖДОЕ С НОВОЙ СТРОКИ)", 12f, 0xFF91AED8.toInt(), true, 16))
+        root.addView(label("ДЕЙСТВИЯ (КАЖДОЕ С НОВОЙ СТРОКИ)", 12f, palette.accent, true, 16))
         stepsInput = EditText(this).apply {
             hint = "включи фонарик\nоткрой настройки Wi-Fi"
-            setTextColor(Color.WHITE)
-            setHintTextColor(0xFF9AAAC0.toInt())
+            setTextColor(palette.primary)
+            setHintTextColor(palette.muted)
             textSize = 15f
             minLines = 3
             maxLines = 6
             gravity = android.view.Gravity.TOP
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(0xFF26384F.toInt())
+            setBackgroundColor(palette.raised)
         }
         root.addView(stepsInput, params(8))
 
         root.addView(label(
             "Разрешены только безопасные локальные команды БАЗ: фонарик, громкость, запуск приложений, " +
                 "системные настройки, таймер, дата, время и простые вычисления. Удаление данных и отправка сообщений недоступны.",
-            12f, 0xFFEFC28D.toInt(), false, 10
+            12f, palette.accent, false, 10
         ))
-        root.addView(actionButton("СОХРАНИТЬ КОМАНДУ", 0xFF2A6FE6.toInt()) { saveCommand() }, params(16))
-        status = label("Команды хранятся только в приложении.", 13f, 0xFFB7C7DE.toInt(), false, 12)
+        root.addView(actionButton("СОХРАНИТЬ КОМАНДУ", palette.accent) { saveCommand() }, params(16))
+        status = label("Команды хранятся только в приложении.", 13f, palette.muted, false, 12)
         root.addView(status)
 
-        root.addView(label("СОЗДАННЫЕ КОМАНДЫ", 15f, Color.WHITE, true, 24))
+        root.addView(label("СОЗДАННЫЕ КОМАНДЫ", 15f, palette.primary, true, 24))
         listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(listContainer, params(8))
 
         root.addView(label(
             "Пример: фраза «я дома», действия «включи фонарик» и «открой настройки Wi-Fi». " +
                 "Скажи: «Эй, Баз, я дома».",
-            12f, 0xFF9EADC2.toInt(), false, 20
+            12f, palette.muted, false, 20
         ))
         setContentView(ScrollView(this).apply { addView(root) })
     }
@@ -124,19 +126,19 @@ class CustomCommandsActivity : Activity() {
         listContainer.removeAllViews()
         val commands = store.list()
         if (commands.isEmpty()) {
-            listContainer.addView(label("Пока нет собственных команд.", 14f, 0xFFB7C7DE.toInt(), false))
+            listContainer.addView(label("Пока нет собственных команд.", 14f, palette.muted, false))
             return
         }
         commands.forEach { command ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(12), dp(12), dp(12))
-                setBackgroundColor(0xFF19283D.toInt())
+                setBackgroundColor(palette.surface)
             }
-            card.addView(label("«${command.phrase}»", 16f, Color.WHITE, true))
-            card.addView(label(command.steps.mapIndexed { i, step -> "${i + 1}. $step" }.joinToString("\n"), 13f, 0xFFD2DAE7.toInt(), false, 6))
+            card.addView(label("«${command.phrase}»", 16f, palette.primary, true))
+            card.addView(label(command.steps.mapIndexed { i, step -> "${i + 1}. $step" }.joinToString("\n"), 13f, palette.muted, false, 6))
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            buttons.addView(actionButton("ИЗМЕНИТЬ", 0xFF344D6B.toInt()) {
+            buttons.addView(actionButton("ИЗМЕНИТЬ", palette.raised) {
                 phraseInput.setText(command.phrase)
                 stepsInput.setText(command.steps.joinToString("\n"))
                 status.text = "Измени поля и нажми «Сохранить». Фраза с тем же названием будет обновлена."
@@ -174,7 +176,7 @@ class CustomCommandsActivity : Activity() {
             text = value
             textSize = 12f
             isAllCaps = false
-            setTextColor(Color.WHITE)
+            setTextColor(palette.primary)
             setBackgroundColor(color)
             minHeight = dp(44)
             setOnClickListener { click() }
