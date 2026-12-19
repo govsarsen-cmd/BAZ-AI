@@ -425,7 +425,7 @@ class MainActivity : Activity() {
             paint.color = palette.surface
             canvas.drawCircle(cx, cy, radius, paint)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.5f).toFloat()
+            paint.strokeWidth = dp(1.5f)
             paint.color = Color.argb(185, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
             canvas.drawCircle(cx, cy, radius, paint)
 
@@ -637,7 +637,9 @@ class MainActivity : Activity() {
             }, topParams(3))
         }
 
-        contentHost.addView(root)
+        contentHost.addView(root, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
     }
 
     private fun messageBubble(
@@ -694,22 +696,17 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun messageBubbleContainer(isUser: Boolean): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = if (isUser) Gravity.END else Gravity.START
-        }
-        val bubble = LinearLayout(this).apply {
+    private fun messageBubbleContainer(isUser: Boolean): LinearLayout =
+        LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = if (isUser) Gravity.END else Gravity.START
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = rounded(BazAppearance.cardColor(this@MainActivity, palette), 18)
+            layoutParams = LinearLayout.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.84f).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
-        row.addView(bubble, LinearLayout.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.84f).toInt(),
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        return bubble
-    }
 
     private fun showChatActions() {
         val options = arrayOf("Мои голосовые команды", "Настройки ИИ и приватности", "Очистить этот диалог")
@@ -1050,6 +1047,13 @@ class MainActivity : Activity() {
             "Диагностика, журналы, тест микрофона и GigaAM-v4 находятся отдельно от обычного интерфейса.",
             13f, palette.muted, false, 6
         ))
+        val developerButton = actionButton("Открыть панель разработчика", palette.raised) {
+            if (getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).getBoolean(KEY_DEV_MODE, false)) {
+                open(DeveloperActivity::class.java)
+            } else {
+                Toast.makeText(this, "Сначала включи режим разработчика.", Toast.LENGTH_SHORT).show()
+            }
+        }
         val devSwitch = Switch(this).apply {
             text = "Режим разработчика"
             textSize = 14f
@@ -1063,13 +1067,6 @@ class MainActivity : Activity() {
             }
         }
         devCard.addView(devSwitch, topParams(13))
-        val developerButton = actionButton("Открыть панель разработчика", palette.raised) {
-            if (getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).getBoolean(KEY_DEV_MODE, false)) {
-                open(DeveloperActivity::class.java)
-            } else {
-                Toast.makeText(this, "Сначала включи режим разработчика.", Toast.LENGTH_SHORT).show()
-            }
-        }
         developerButton.visibility = if (devSwitch.isChecked) View.VISIBLE else View.GONE
         devCard.addView(developerButton, topParams(8))
         page.addView(devCard, topParams(12))
@@ -1351,6 +1348,8 @@ class MainActivity : Activity() {
     ).apply { topMargin = dp(top) }
 
     private fun dp(value: Int): Int = BazAppearance.dp(this, value)
+
+    private fun dp(value: Float): Float = value * resources.displayMetrics.density
 
     private fun open(target: Class<*>) {
         startActivity(Intent(this, target))
