@@ -20,6 +20,7 @@ class AndroidSpeechOutput(context: Context) {
     private var engine: TextToSpeech? = null
     private var rhVoiceChecked = false
     private var fallbackStarted = false
+    private var autoFallbackToRhVoice = false
     private var utteranceCounter = 0
     private var speechRate: Float = appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
         .getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.5f, 2.5f)
@@ -54,6 +55,7 @@ class AndroidSpeechOutput(context: Context) {
         ready = false
         rhVoiceChecked = false
         fallbackStarted = false
+        autoFallbackToRhVoice = false
         initialize(engineName)
     }
 
@@ -130,6 +132,9 @@ class AndroidSpeechOutput(context: Context) {
                         it.name.contains("rhvoice", ignoreCase = true) ||
                             it.label.contains("rhvoice", ignoreCase = true)
                     }
+                    if (preferred != null && (preferred.name.contains("ruvoice", true) || preferred.label.contains("ruvoice", true))) {
+                        autoFallbackToRhVoice = true
+                    }
                     if (preferred != null && active.defaultEngine != preferred.name) {
                         active.stop()
                         active.shutdown()
@@ -196,6 +201,20 @@ class AndroidSpeechOutput(context: Context) {
 
     @Synchronized
     private fun switchToSystemFallback(failedEngine: TextToSpeech) {
+        if (autoFallbackToRhVoice) {
+            autoFallbackToRhVoice = false
+            val rhVoice = failedEngine.engines.firstOrNull {
+                it.name.contains("rhvoice", ignoreCase = true) ||
+                    it.label.contains("rhvoice", ignoreCase = true)
+            }
+            if (rhVoice != null) {
+                ready = false
+                failedEngine.shutdown()
+                engine = null
+                initialize(rhVoice.name)
+                return
+            }
+        }
         if (fallbackStarted) {
             ready = false
             engineLabel = "TTS недоступен"
