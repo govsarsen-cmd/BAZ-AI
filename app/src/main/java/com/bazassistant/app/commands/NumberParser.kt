@@ -1,0 +1,100 @@
+package com.bazassistant.app.commands
+
+import java.text.Normalizer
+import java.util.Locale
+
+/**
+ * Russian number and duration parser shared by all local intents.
+ * Supports digits, common Russian cardinal numbers and fractional forms.
+ */
+class NumberParser {
+    fun parseNumber(raw: String): Double? {
+        val text = normalize(raw)
+        Regex("-?\\d+(?:[.,]\\d+)?").find(text)?.let {
+            return it.value.replace(',', '.').toDoubleOrNull()
+        }
+        if (text.contains("полторы")) return 1.5
+        if (text.contains("полтора")) return 1.5
+        if (text.contains("половин")) return 0.5
+        if (text.contains("пол")) return 0.5
+
+        val words = text.split(' ').filter { it.isNotBlank() }
+        var total = 0L
+        var group = 0L
+        var found = false
+        for (word in words) {
+            val value = units[word] ?: tens[word] ?: hundreds[word]
+            if (value != null) {
+                found = true
+                if (value >= 100) {
+                    group += value
+                } else {
+                    group += value
+                }
+            } else if (word == "тысяча" || word == "тысячи" || word == "тысяч") {
+                total += (if (group == 0L) 1L else group) * 1_000L
+                group = 0L
+            }
+        }
+        return if (found) (total + group).toDouble() else null
+    }
+
+    fun parseDurationSeconds(raw: String): Long? {
+        val text = normalize(raw)
+        val match = Regex("(\\d+(?:[.,]\\d+)?|[\\p{L} ]+?)\\s*(секунд\\w*|сек\\b|минут\\w*|мин\\b|час\\w*|ч\\b)").find(text)
+            ?: return null
+        val amountText = match.groupValues[1].trim()
+        val unit = match.groupValues[2]
+        val amount = parseNumber(amountText) ?: when {
+            amountText.contains("полчас") -> 0.5
+            amountText.contains("полмин") -> 0.5
+            else -> null
+        } ?: return null
+        val multiplier = when {
+            unit.startsWith("час") || unit == "ч" -> 3_600.0
+            unit.startsWith("мин") -> 60.0
+            else -> 1.0
+        }
+        val seconds = amount * multiplier
+        if (!seconds.isFinite() || seconds < 1.0 || seconds > 86_400.0) return null
+        return seconds.toLong().coerceAtLeast(1L)
+    }
+
+    fun parseFactor(raw: String): Double? {
+        val text = normalize(raw)
+        val percent = Regex("(\\d+(?:[.,]\\d+)?)\\s*процент").find(text)
+        if (percent != null) return percent.groupValues[1].replace(',', '.').toDoubleOrNull()?.div(100.0)
+        val factor = parseNumber(text) ?: return null
+        return factor.takeIf { it > 0.0 && it <= 10.0 }
+    }
+
+    private fun normalize(raw: String): String =
+        Normalizer.normalize(raw, Normalizer.Form.NFKC)
+            .lowercase(Locale.ROOT)
+            .replace('ё', 'е')
+            .replace(Regex("[^\\p{L}\\p{N},.\\s-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    companion object {
+        private val units = mapOf(
+            "ноль" to 0L, "один" to 1L, "одна" to 1L, "одно" to 1L, "одну" to 1L,
+            "одного" to 1L, "одной" to 1L, "два" to 2L, "две" to 2L, "двух" to 2L,
+            "три" to 3L, "четыре" to 4L, "пять" to 5L, "шесть" to 6L, "семь" to 7L,
+            "восемь" to 8L, "девять" to 9L, "десять" to 10L, "одиннадцать" to 11L,
+            "двенадцать" to 12L, "тринадцать" to 13L, "четырнадцать" to 14L,
+            "пятнадцать" to 15L, "шестнадцать" to 16L, "семнадцать" to 17L,
+            "восемнадцать" to 18L, "девятнадцать" to 19L
+        )
+        private val tens = mapOf(
+            "двадцать" to 20L, "тридцать" to 30L, "сорок" to 40L,
+            "пятьдесят" to 50L, "шестьдесят" to 60L, "семьдесят" to 70L,
+            "восемьдесят" to 80L, "девяносто" to 90L
+        )
+        private val hundreds = mapOf(
+            "сто" to 100L, "двести" to 200L, "триста" to 300L, "четыреста" to 400L,
+            "пятьсот" to 500L, "шестьсот" to 600L, "семьсот" to 700L,
+            "восемьсот" to 800L, "девятьсот" to 900L
+        )
+    }
+}
