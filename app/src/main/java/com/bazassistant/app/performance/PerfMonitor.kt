@@ -83,6 +83,20 @@ object PerfMonitor {
         return Percentiles(values.size, percentile(values, 0.50), percentile(values, 0.95))
     }
 
+    fun summary(route: String): Map<String, Percentiles> {
+        val stages = if (route == "cloud") listOf(
+            "speech_end" to "vad_segment", "vad_segment" to "asr_done",
+            "asr_done" to "intent_done", "intent_done" to "ai_request",
+            "ai_request" to "ai_first_token", "ai_first_token" to "ai_first_audio",
+            "ai_first_audio" to "tts_first_audio"
+        ) else listOf(
+            "speech_end" to "vad_segment", "vad_segment" to "asr_done",
+            "asr_done" to "intent_done", "intent_done" to "action_done",
+            "action_done" to "tts_requested", "tts_requested" to "tts_first_audio"
+        )
+        return stages.associate { (from, to) -> "$from->$to" to percentiles(route, from, to) }
+    }
+
     fun percentile(values: List<Double>, quantile: Double): Double {
         if (values.isEmpty()) return 0.0
         val sorted = values.sorted()
