@@ -64,6 +64,7 @@ class AndroidSpeechOutput(context: Context) {
     @Synchronized
     fun speak(text: String): Boolean {
         if (text.isBlank()) return false
+        onUtteranceRequested?.invoke()
         if (!ready) {
             pendingText = text
             return false
@@ -75,13 +76,13 @@ class AndroidSpeechOutput(context: Context) {
     @Synchronized
     fun enqueue(text: String): Boolean {
         if (text.isBlank()) return false
+        onUtteranceRequested?.invoke()
         val current = engine ?: return false
         if (!ready) {
             pendingText = listOfNotNull(pendingText, text).joinToString(" ")
             return false
         }
         utteranceCounter += 1
-        onUtteranceRequested?.invoke()
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
         return current.speak(text, TextToSpeech.QUEUE_ADD, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
     }
@@ -252,7 +253,6 @@ class AndroidSpeechOutput(context: Context) {
             return false
         }
         utteranceCounter += 1
-        onUtteranceRequested?.invoke()
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
         return current.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
     }
