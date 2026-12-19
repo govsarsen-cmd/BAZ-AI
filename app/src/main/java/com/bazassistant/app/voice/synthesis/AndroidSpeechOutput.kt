@@ -13,6 +13,7 @@ class AndroidSpeechOutput(context: Context) {
     @Volatile private var pendingText: String? = null
     @Volatile var onSpeakingChanged: ((Boolean) -> Unit)? = null
     @Volatile var onReadyChanged: (() -> Unit)? = null
+    @Volatile var onUtteranceStarted: (() -> Unit)? = null
     @Volatile
     var engineLabel: String = "TTS загружается"
         private set
@@ -165,6 +166,7 @@ class AndroidSpeechOutput(context: Context) {
 
                 active.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        onUtteranceStarted?.invoke()
                         onSpeakingChanged?.invoke(true)
                     }
 
