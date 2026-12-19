@@ -99,7 +99,11 @@ class AppResolver(context: Context) {
 
     private fun similarity(a: String, b: String): Double {
         if (a.isEmpty() || b.isEmpty()) return 0.0
-        if (a in b || b in a) return minOf(a.length, b.length).toDouble() / maxOf(a.length, b.length)
+        if (a in b || b in a) {
+            val shorter = minOf(a.length, b.length)
+            val longer = maxOf(a.length, b.length)
+            return if (shorter >= 4) 0.90 else shorter.toDouble() / longer
+        }
         val previous = IntArray(b.length + 1) { it }
         var current = IntArray(b.length + 1)
         for (i in a.indices) {
