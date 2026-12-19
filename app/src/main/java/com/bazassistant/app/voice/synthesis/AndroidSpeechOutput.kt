@@ -1,6 +1,10 @@
 package com.bazassistant.app.voice.synthesis
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -20,6 +24,9 @@ class AndroidSpeechOutput(context: Context) {
         private set
 
     private var engine: TextToSpeech? = null
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var activeUtterances = 0
     private var rhVoiceChecked = false
     private var fallbackStarted = false
     private var autoFallbackToRhVoice = false
@@ -52,6 +59,7 @@ class AndroidSpeechOutput(context: Context) {
         appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_TTS_ENGINE, engineName).apply()
         try { engine?.stop() } catch (_: Exception) { }
+        releaseSpeechFocus()
         try { engine?.shutdown() } catch (_: Exception) { }
         engine = null
         ready = false
@@ -82,15 +90,20 @@ class AndroidSpeechOutput(context: Context) {
             pendingText = listOfNotNull(pendingText, text).joinToString(" ")
             return false
         }
+        requestSpeechFocus()
         utteranceCounter += 1
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
-        return current.speak(text, TextToSpeech.QUEUE_ADD, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
+        val accepted = current.speak(text, TextToSpeech.QUEUE_ADD, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
+        if (accepted) activeUtterances++ else if (activeUtterances == 0) releaseSpeechFocus()
+        return accepted
     }
 
     @Synchronized
     fun stop() {
         pendingText = null
         engine?.stop()
+        activeUtterances = 0
+        releaseSpeechFocus()
     }
 
     @Synchronized
@@ -98,6 +111,8 @@ class AndroidSpeechOutput(context: Context) {
         ready = false
         pendingText = null
         engine?.stop()
+        activeUtterances = 0
+        releaseSpeechFocus()
         engine?.shutdown()
         engine = null
     }
@@ -174,11 +189,18 @@ class AndroidSpeechOutput(context: Context) {
                     }
 
                     override fun onDone(utteranceId: String?) {
+                        completeUtterance()
                         onSpeakingChanged?.invoke(false)
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
+                        completeUtterance()
+                        onSpeakingChanged?.invoke(false)
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        completeUtterance()
                         onSpeakingChanged?.invoke(false)
                     }
 
@@ -252,9 +274,46 @@ class AndroidSpeechOutput(context: Context) {
             pendingText = text
             return false
         }
+        activeUtterances = 0
+        releaseSpeechFocus()
+        requestSpeechFocus()
         utteranceCounter += 1
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
-        return current.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
+        val accepted = current.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
+        if (accepted) activeUtterances = 1 else releaseSpeechFocus()
+        return accepted
+    }
+
+    @Synchronized
+    private fun requestSpeechFocus() {
+        if (audioFocusRequest != null) return
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attributes)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener { /* Keep TTS lifecycle controlled by utterance callbacks. */ }
+            .build()
+        audioFocusRequest = request
+        val result = audioManager.requestAudioFocus(request)
+        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            audioFocusRequest = null
+        }
+    }
+
+    @Synchronized
+    private fun completeUtterance() {
+        if (activeUtterances > 0) activeUtterances--
+        if (activeUtterances == 0) releaseSpeechFocus()
+    }
+
+    @Synchronized
+    private fun releaseSpeechFocus() {
+        val request = audioFocusRequest ?: return
+        try { audioManager.abandonAudioFocusRequest(request) } catch (_: Exception) { }
+        audioFocusRequest = null
     }
 
     private companion object {
