@@ -18,8 +18,39 @@ class AndroidSpeechOutput(context: Context) {
     private var rhVoiceChecked = false
     private var fallbackStarted = false
     private var utteranceCounter = 0
+    private var speechRate: Float = appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
+        .getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.7f, 1.3f)
 
-    init { initialize(engineName = null) }
+    init { initialize(engineName = selectedEngine()) }
+
+    fun availableEngines(): List<Pair<String, String>> {
+        val current = engine ?: return emptyList()
+        return current.engines.map { it.name to it.label }.distinctBy { it.first }
+    }
+
+    fun selectedEngine(): String? =
+        appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_TTS_ENGINE, null)
+
+    fun setSpeechRate(rate: Float) {
+        speechRate = rate.coerceIn(0.7f, 1.3f)
+        appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit()
+            .putFloat(KEY_SPEECH_RATE, speechRate).apply()
+        try { engine?.setSpeechRate(speechRate) } catch (_: Exception) { }
+    }
+
+    @Synchronized
+    fun selectEngine(engineName: String?) {
+        appContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TTS_ENGINE, engineName).apply()
+        try { engine?.stop() } catch (_: Exception) { }
+        try { engine?.shutdown() } catch (_: Exception) { }
+        engine = null
+        ready = false
+        rhVoiceChecked = false
+        fallbackStarted = false
+        initialize(engineName)
+    }
 
     @Synchronized
     fun speak(text: String): Boolean {
@@ -146,6 +177,7 @@ class AndroidSpeechOutput(context: Context) {
             return false
         }
         utteranceCounter += 1
+        try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
         return current.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
     }
 }
