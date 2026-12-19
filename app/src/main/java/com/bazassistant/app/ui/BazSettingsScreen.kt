@@ -36,6 +36,9 @@ fun BazSettingsScreen(
     notificationsGranted: Boolean,
     onRequestMic: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onSpeechRateChanged: (Float) -> Unit,
+    onSpeechEngineChanged: (String?) -> Unit,
+    onTestVoice: () -> Unit,
     onClearHistory: () -> Unit,
     onDeveloper: () -> Unit,
     onAiSettings: () -> Unit,
@@ -93,12 +96,12 @@ fun BazSettingsScreen(
                 DropdownMenu(expanded = engineMenu, onDismissRequest = { engineMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("Авто · RuVoice → RHVoice → системный") },
-                        onClick = { selectedEngine = null; ttsReady = false; speech.selectEngine(null); engineMenu = false }
+                        onClick = { selectedEngine = null; ttsReady = false; speech.selectEngine(null); onSpeechEngineChanged(null); engineMenu = false }
                     )
                     engines.forEach { (name, label) ->
                         DropdownMenuItem(
                             text = { Text(label) },
-                            onClick = { selectedEngine = name; ttsReady = false; speech.selectEngine(name); engineMenu = false }
+                            onClick = { selectedEngine = name; ttsReady = false; speech.selectEngine(name); onSpeechEngineChanged(name); engineMenu = false }
                         )
                     }
                 }
@@ -109,12 +112,12 @@ fun BazSettingsScreen(
                 Text("Скорость речи", modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
                 Text(String.format(java.util.Locale.US, "%.1f×", rate), color = MaterialTheme.colorScheme.primary)
             }
-            Slider(value = rate, onValueChange = { rate = it; speech.setSpeechRate(it) }, valueRange = 0.5f..2.5f)
+            Slider(value = rate, onValueChange = { rate = it; speech.setSpeechRate(it); onSpeechRateChanged(it) }, valueRange = 0.5f..2.5f)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("0.5×", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("2.5×", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = { speech.speak("Привет! Это проверка голоса помощника БАЗ.") }, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onTestVoice, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) {
                 Text("Проверить голос")
             }
         }
