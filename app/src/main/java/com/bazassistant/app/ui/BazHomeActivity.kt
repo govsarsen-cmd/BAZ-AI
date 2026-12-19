@@ -13,7 +13,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -30,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawOutline
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -633,7 +634,18 @@ private fun BazOrb(
                 .shadow(22.dp, CircleShape)
                 .clip(orbShape)
                 .background(orbBrush, orbShape)
-                .border(1.dp, Color.White.copy(alpha = 0.34f), orbShape)
+                .drawWithContent {
+                    drawContent()
+                    // Compose's BorderModifierNode can throw when this animated
+                    // shape is measured with a zero-sized layout during startup.
+                    if (size.width > 0f && size.height > 0f) {
+                        drawOutline(
+                            orbShape.createOutline(size, layoutDirection, this),
+                            Color.White.copy(alpha = 0.34f),
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                }
                 .padding(10.dp),
             contentAlignment = Alignment.Center
         ) {
