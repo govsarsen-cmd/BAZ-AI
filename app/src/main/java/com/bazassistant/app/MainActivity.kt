@@ -1241,7 +1241,7 @@ class MainActivity : Activity() {
             BazMotion.bindPressFeedback(this)
         }
 
-    private fun icon button(value: String, click: () -> Unit) =
+    private fun iconButton(value: String, click: () -> Unit) =
         TextView(this).apply {
             text = value
             textSize = 21f
