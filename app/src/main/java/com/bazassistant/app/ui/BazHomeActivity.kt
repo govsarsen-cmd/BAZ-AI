@@ -321,7 +321,7 @@ private fun HomeScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 status,
-                color = if (hasError) BazRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (hasError) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
