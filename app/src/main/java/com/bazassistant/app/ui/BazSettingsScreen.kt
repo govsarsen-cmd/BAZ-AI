@@ -2,6 +2,7 @@ package com.bazassistant.app.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -54,8 +55,20 @@ fun BazSettingsScreen(
     var rate by remember { mutableFloatStateOf(speech.speechRate()) }
     var engineMenu by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
-    val selection = remember(context) { AiProviderSettings.selection(context) }
-    val credentialsSaved = remember(selection.provider) {
+    var providerRefresh by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> providerRefresh++ }
+        val providerPrefs = context.getSharedPreferences("baz_ai_provider_settings", Context.MODE_PRIVATE)
+        val credentialPrefs = context.getSharedPreferences("baz_ai_provider_credentials", Context.MODE_PRIVATE)
+        providerPrefs.registerOnSharedPreferenceChangeListener(listener)
+        credentialPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            providerPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+            credentialPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+    val selection = remember(context, providerRefresh) { AiProviderSettings.selection(context) }
+    val credentialsSaved = remember(selection.provider, providerRefresh) {
         runCatching { AiCredentialStore(context).read(selection.provider) != null }.getOrDefault(false)
     }
 
