@@ -129,6 +129,26 @@ class AssistantController(
     fun hasMicrophonePermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    fun reloadModel() {
+        if (closed) return
+        transition(AssistantUiEvent.Reset)
+        worker.execute {
+            try {
+                if (!modelFile.isFile || modelFile.length() <= 100_000_000L ||
+                    !tokensFile.isFile || tokensFile.length() < 100L ||
+                    !vadFile.isFile || vadFile.length() !in 50_000L..2_000_000L) {
+                    transition(AssistantUiEvent.ModelMissing)
+                    return@execute
+                }
+                try { recognizer?.release() } catch (_: Exception) { }
+                recognizer = createRecognizer()
+                transition(AssistantUiEvent.ModelReady)
+            } catch (error: Exception) {
+                transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, error.message ?: "Не удалось загрузить модель"))
+            }
+        }
+    }
+
     fun modelStatus(): String {
         val modelReady = modelFile.isFile && modelFile.length() > 100_000_000L
         val tokensReady = tokensFile.isFile && tokensFile.length() >= 100L
