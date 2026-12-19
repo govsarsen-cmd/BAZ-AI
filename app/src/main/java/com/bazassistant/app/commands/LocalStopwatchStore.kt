@@ -16,7 +16,10 @@ class LocalStopwatchStore(context: Context) {
 
     @Synchronized
     fun start(): Boolean {
-        if (prefs.getBoolean(KEY_RUNNING, false)) return false
+        if (prefs.getBoolean(KEY_RUNNING, false)) {
+            currentElapsed()
+            if (prefs.getBoolean(KEY_RUNNING, false)) return false
+        }
         prefs.edit()
             .putBoolean(KEY_RUNNING, true)
             .putLong(KEY_STARTED_AT, SystemClock.elapsedRealtime())
@@ -40,6 +43,7 @@ class LocalStopwatchStore(context: Context) {
     fun lap(): Long? {
         if (!prefs.getBoolean(KEY_RUNNING, false)) return null
         val elapsed = currentElapsed()
+        if (!prefs.getBoolean(KEY_RUNNING, false)) return null
         val laps = readLaps().toMutableList()
         if (laps.size >= MAX_LAPS) return null
         val previousLap = prefs.getLong(KEY_LAST_LAP, 0L)
@@ -62,12 +66,14 @@ class LocalStopwatchStore(context: Context) {
     }
 
     @Synchronized
-    fun snapshot(): StopwatchSnapshot =
-        StopwatchSnapshot(
+    fun snapshot(): StopwatchSnapshot {
+        val elapsed = currentElapsed()
+        return StopwatchSnapshot(
             running = prefs.getBoolean(KEY_RUNNING, false),
-            elapsedMs = currentElapsed(),
+            elapsedMs = elapsed,
             laps = readLaps()
         )
+    }
 
     private fun currentElapsed(): Long {
         val accumulated = prefs.getLong(KEY_ACCUMULATED, 0L)
