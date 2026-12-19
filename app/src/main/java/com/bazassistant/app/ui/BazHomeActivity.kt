@@ -108,11 +108,11 @@ class BazHomeActivity : ComponentActivity() {
             val debugTimings by controller.debugTimings.collectAsState()
             var debugPanel by rememberSaveable { mutableStateOf(false) }
             val haptics = LocalHapticFeedback.current
-            LaunchedEffect(pipelineState) {
+            LaunchedEffect(pipelineState::class) {
                 when (pipelineState) {
                     is AssistantUiState.Error -> haptics.performHapticFeedback(HapticFeedbackType.Reject)
-                    AssistantUiState.Idle -> Unit
-                    else -> haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    is AssistantUiState.Listening -> haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    else -> Unit
                 }
             }
 
