@@ -131,7 +131,7 @@ class AssistantController(
 
     fun reloadModel() {
         if (closed) return
-        transition(AssistantUiEvent.Reset)
+        mutableUiState.value = AssistantUiState.LoadingModel
         worker.execute {
             try {
                 if (!modelFile.isFile || modelFile.length() <= 100_000_000L ||
@@ -174,6 +174,11 @@ class AssistantController(
         if (!vadFile.isFile || vadFile.length() !in 50_000L..2_000_000L) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, "Не найдена модель Silero VAD."))
             emitState("Не найдена модель Silero VAD. Выбери её в режиме разработчика.")
+            return
+        }
+        if (recognizer == null) {
+            transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, "Модель ещё загружается. Подожди немного."))
+            emitState("Модель ещё загружается. Подожди немного.")
             return
         }
 
