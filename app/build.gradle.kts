@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.bazassistant.app"
-    compileSdk = 37
+    compileSdk = 36
 
     buildFeatures {
         compose = true
