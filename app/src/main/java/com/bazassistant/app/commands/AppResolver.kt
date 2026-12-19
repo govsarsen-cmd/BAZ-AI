@@ -39,7 +39,7 @@ class AppResolver(context: Context) {
             addDataScheme("package")
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_EXPORTED)
             else @Suppress("DEPRECATION") appContext.registerReceiver(packageReceiver, filter)
         }
     }
@@ -122,7 +122,14 @@ class AppResolver(context: Context) {
 
         val apps = installedLaunchableApps()
         val selected = if (candidatePackages.isNotEmpty()) {
-            apps.firstOrNull { it.packageName in candidatePackages && (
+            val candidates = apps.filter { it.packageName in candidatePackages }
+            val ordinal = when (answer) {
+                "первое", "первый", "первую" -> 0
+                "второе", "второй", "вторую" -> 1
+                "третье", "третий", "третью" -> 2
+                else -> -1
+            }
+            if (ordinal >= 0) candidates.getOrNull(ordinal) else candidates.firstOrNull { (
                 normalize(it.label) == answer ||
                 normalize(transliterate(it.label)) == answer ||
                 answer.contains(normalize(it.label))
