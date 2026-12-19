@@ -65,7 +65,9 @@ class AiProviderClient(context: Context? = null) {
         credentials: AiProviderCredentials,
         history: List<AiChatMessage>,
         userMessage: String,
-        listener: AiProviderStreamListener
+        listener: AiProviderStreamListener,
+        maxTokens: Int = 512,
+        systemPrompt: String? = null
     ): Call {
         require(model in provider.models) { "Выбранная модель не поддерживается настройками BAZ." }
         if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
@@ -78,11 +80,13 @@ class AiProviderClient(context: Context? = null) {
                 .put("role", "system")
                 .put(
                     "content",
-                    "Ты — голосовой помощник БАЗ. Отвечай естественно и кратко на русском языке, обычно 1–3 предложения. " +
-                        "Не используй Markdown, таблицы и длинные вступления. Не утверждай, что выполнил системное действие: " +
-                        "ты не управляешь Android напрямую. Не проси пароли, API-ключи, финансовые, медицинские и другие " +
-                        "секретные данные. Если запрос требует действия на телефоне, объясни, что пока можешь только подсказать. " +
-                        "Telegram-сообщения и личные данные тебе не передаются."
+                    systemPrompt ?: (
+                        "Ты — голосовой помощник БАЗ. Отвечай естественно и кратко на русском языке, обычно 1–3 предложения. " +
+                            "Не используй Markdown, таблицы и длинные вступления. Не утверждай, что выполнил системное действие: " +
+                            "ты не управляешь Android напрямую. Не проси пароли, API-ключи, финансовые, медицинские и другие " +
+                            "секретные данные. Если запрос требует действия на телефоне, объясни, что пока можешь только подсказать. " +
+                            "Telegram-сообщения и личные данные тебе не передаются."
+                    )
                 )
         )
         history.takeLast(12).forEach { item ->
@@ -96,7 +100,7 @@ class AiProviderClient(context: Context? = null) {
             .put("model", model)
             .put("stream", true)
             .put("temperature", 0.65)
-            .put("max_tokens", 512)
+            .put("max_tokens", maxTokens.coerceIn(128, 4096))
             .put("messages", messages)
 
         val endpoint = when (provider) {
