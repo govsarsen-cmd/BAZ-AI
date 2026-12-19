@@ -366,11 +366,11 @@ private fun HomeScreen(
                 border = androidx.compose.foundation.BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("ТВОЯ ФРАЗА", color = BazAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("ТВОЯ ФРАЗА", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(8.dp))
                     Text(transcript, style = MaterialTheme.typography.headlineSmall, lineHeight = 27.sp)
                     HorizontalDivider(Modifier.padding(vertical = 15.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    Text("ОТВЕТ БАЗ", color = BazAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("ОТВЕТ БАЗ", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(8.dp))
                     Text(answer, style = MaterialTheme.typography.bodyLarge, lineHeight = 23.sp)
                 }
@@ -386,10 +386,10 @@ private fun HomeScreen(
             SuggestionPill("Открой Telegram", onSuggestion)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onMusic, modifier = Modifier.weight(1f), shape = CircleShape) {
+                OutlinedButton(onClick = onMusic, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = CircleShape) {
                     Text("Музыка")
                 }
-                OutlinedButton(onClick = onCommands, modifier = Modifier.weight(1f), shape = CircleShape) {
+                OutlinedButton(onClick = onCommands, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = CircleShape) {
                     Text("Что я умею")
                 }
             }
@@ -636,7 +636,9 @@ private fun SettingsScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("‹", fontSize = 32.sp, color = BazBlue, modifier = Modifier.clickable(onClick = onBack).padding(end = 14.dp))
+                TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Text("‹ Назад", color = BazBlue)
+                }
                 Text("Настройки", style = MaterialTheme.typography.headlineMedium, letterSpacing = (-0.7).sp)
             }
             Spacer(Modifier.height(18.dp))
@@ -698,7 +700,7 @@ private fun SettingsScreen(
 
 @Composable
 private fun SettingsSection(title: String) {
-    Text(title, color = BazMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 5.dp, top = 20.dp, bottom = 8.dp))
+    Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 5.dp, top = 20.dp, bottom = 8.dp))
 }
 
 @Composable
