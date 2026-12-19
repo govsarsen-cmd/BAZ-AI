@@ -34,9 +34,10 @@ class ParameterCommandParser(
             return ParameterCommand.SeekRelative(duration * direction)
         }
 
-        if (text.startsWith("перемотай на ") || text.startsWith("перейди на ")) {
+        if (text.startsWith("перемотай на ") || text.startsWith("перейди на ") || text.startsWith("на ")) {
             val value = text.substringAfter(" на ").trim()
             parseClock(value)?.let { return ParameterCommand.SeekAbsolute(it) }
+            parseDurationTail(text)?.let { return ParameterCommand.SeekAbsolute(it * 1_000L) }
         }
         return null
     }
