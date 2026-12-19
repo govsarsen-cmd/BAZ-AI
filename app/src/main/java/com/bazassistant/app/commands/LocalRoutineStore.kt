@@ -72,7 +72,7 @@ class LocalRoutineStore(context: Context) {
         val array = JSONArray()
         routines.forEach { routine ->
             val steps = JSONArray()
-            routine.steps.forEach(steps::put)
+            routine.steps.forEach { steps.put(it) }
             array.put(JSONObject()
                 .put("name", routine.name)
                 .put("steps", steps)
