@@ -713,7 +713,7 @@ class MainActivity : Activity() {
 
     private fun showChatActions() {
         val options = arrayOf("Мои голосовые команды", "Настройки ИИ и приватности", "Очистить этот диалог")
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Дополнительные действия")
             .setItems(options) { _, which ->
                 when (which) {
@@ -727,7 +727,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmClearConversation() {
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Очистить диалог?")
             .setMessage("Сообщения этого разговора будут удалены из локальной истории BAZ.")
             .setNegativeButton("Отмена", null)
@@ -1088,7 +1088,7 @@ class MainActivity : Activity() {
     private fun chooseTheme() {
         val keys = listOf("emerald", "graphite", "midnight", "light")
         val labels = arrayOf("Emerald · Изумрудная", "Graphite · Графит", "Midnight · Полночь", "Light · Светлая")
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Тема BAZ")
             .setItems(labels) { _, which -> previewTheme(keys[which]) }
             .setNegativeButton("Отмена", null)
@@ -1121,7 +1121,7 @@ class MainActivity : Activity() {
         sample.addView(label("Текст, фон и акцент темы", 12f, preview.muted, false, 6))
         sample.addView(label("Активное состояние", 12f, preview.accent, true, 12))
         box.addView(sample, topParams(18))
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Предпросмотр темы")
             .setView(box)
             .setNegativeButton("Назад", null)
@@ -1144,7 +1144,7 @@ class MainActivity : Activity() {
             "Фиолетовый" to Color.rgb(151, 119, 205),
             "Тёплый янтарный" to Color.rgb(191, 151, 88)
         )
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Цвет акцента")
             .setItems(colors.map { it.first }.toTypedArray()) { _, which ->
                 getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
@@ -1159,7 +1159,7 @@ class MainActivity : Activity() {
 
     private fun chooseWallpaper() {
         val choices = arrayOf("Выбрать изображение", "Убрать обои")
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Фон приложения")
             .setItems(choices) { _, which ->
                 if (which == 0) {
@@ -1188,7 +1188,7 @@ class MainActivity : Activity() {
         }
         val current = speechOutput.selectedEngine() ?: "auto"
         val selected = options.indexOfFirst { it.first == current }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        dialogBuilder()
             .setTitle("Голос BAZ")
             .setSingleChoiceItems(options.map { it.second }.toTypedArray(), selected) { dialog, which ->
                 val id = options[which].first
@@ -1229,6 +1229,12 @@ class MainActivity : Activity() {
         "light" -> "Light · Светлая"
         else -> "Emerald · Изумрудная"
     }
+
+    private fun dialogBuilder(): AlertDialog.Builder = AlertDialog.Builder(
+        this,
+        if (palette.isLight) android.R.style.Theme_Material_Light_Dialog_Alert
+        else android.R.style.Theme_Material_Dialog_Alert
+    )
 
     // -------------------------------------------------------------------------
     // UI helpers
