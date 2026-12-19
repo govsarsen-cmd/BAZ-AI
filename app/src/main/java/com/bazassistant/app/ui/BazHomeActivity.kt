@@ -121,6 +121,11 @@ class BazHomeActivity : ComponentActivity() {
             ) { granted ->
                 if (granted) controller.startListening() else status = "Разрешение на микрофон не выдано."
             }
+            val notificationPermission = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                status = if (granted) "Уведомления разрешены." else "Уведомления не разрешены."
+            }
             val requestMic: () -> Unit = {
                 if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     Unit
@@ -156,9 +161,12 @@ class BazHomeActivity : ComponentActivity() {
                     speaking = speaking,
                     onToggleVoice = toggleVoice,
                     onRequestMic = requestMic,
+                    onRequestNotifications = {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    },
                     onFinishOnboarding = {
                         BazUiPrefs.completeOnboarding(this)
-                        page = BazPage.HOME
+                        page = if (controller.modelStatus().contains("не установлена", true) || controller.modelStatus().contains("не найден", true)) BazPage.MODEL_INSTALL else BazPage.HOME
                     },
                     onDeveloper = { startActivity(Intent().setClassName(this, "com.bazassistant.app.MainActivity")) },
                     onAiSettings = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity")) },
@@ -171,6 +179,11 @@ class BazHomeActivity : ComponentActivity() {
                     onToggleDebug = { debugPanel = !debugPanel },
                     onSubmitText = { controller.submitText(it) },
                     onCancelRequest = { controller.cancelRequest() },
+                    onClearHistory = { controller.clearConversation() },
+                    onInstallModel = { page = BazPage.MODEL_INSTALL },
+                    onModelInstalled = { controller.reloadModel(); page = BazPage.HOME },
+                    micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                    notificationsGranted = android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED,
                     commandsOpen = commandsOpen,
                     onCommandsOpen = { commandsOpen = it }
                 )
@@ -187,7 +200,7 @@ class BazHomeActivity : ComponentActivity() {
     }
 }
 
-private enum class BazPage { HOME, SETTINGS, ONBOARDING }
+private enum class BazPage { HOME, SETTINGS, ONBOARDING, MODEL_INSTALL }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,6 +222,7 @@ private fun BazRoot(
     speaking: Boolean,
     onToggleVoice: () -> Unit,
     onRequestMic: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onFinishOnboarding: () -> Unit,
     onDeveloper: () -> Unit,
     onAiSettings: () -> Unit,
@@ -221,6 +235,11 @@ private fun BazRoot(
     onToggleDebug: () -> Unit,
     onSubmitText: (String) -> Unit,
     onCancelRequest: () -> Unit,
+    onClearHistory: () -> Unit,
+    onInstallModel: () -> Unit,
+    onModelInstalled: () -> Unit,
+    micGranted: Boolean,
+    notificationsGranted: Boolean,
     commandsOpen: Boolean,
     onCommandsOpen: (Boolean) -> Unit
 ) {
@@ -259,8 +278,7 @@ private fun BazRoot(
                 onMusic = onMusic,
                 onSuggestion = { phrase -> onInfo("Команда: " + phrase) }
             )
-            BazPage.SETTINGS -> SettingsScreen(
-                modifier = Modifier.padding(padding),
+            BazPage.SETTINGS -> BazSettingsScreen(
                 style = style,
                 onStyle = onStyle,
                 darkMode = darkMode,
@@ -269,11 +287,19 @@ private fun BazRoot(
                 onReduceMotion = onReduceMotion,
                 cloudAllowed = cloudAllowed,
                 onCloudAllowed = onCloudAllowed,
+                micGranted = micGranted,
+                notificationsGranted = notificationsGranted,
+                onRequestMic = onRequestMic,
+                onRequestNotifications = onRequestNotifications,
+                onClearHistory = onClearHistory,
                 onDeveloper = onDeveloper,
                 onAiSettings = onAiSettings,
-                onRequestMic = onRequestMic,
-                onInfo = onInfo,
+                onAboutLicenses = { onInfo("О приложении") },
                 onBack = { onPage(BazPage.HOME) }
+            )
+            BazPage.MODEL_INSTALL -> BazModelInstallScreen(
+                onBack = { onPage(BazPage.HOME) },
+                onInstalled = onModelInstalled
             )
             BazPage.ONBOARDING -> OnboardingScreen(
                 cloudAllowed = cloudAllowed,
@@ -293,7 +319,10 @@ private fun BazRoot(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
-            CommandsSheet()
+            BazCommandsSheet { phrase ->
+                onSubmitText(phrase)
+                onCommandsOpen(false)
+            }
         }
     }
 }
@@ -414,12 +443,16 @@ private fun HomeScreen(
                             when {
                                 hasError -> status
                                 modelLoading -> "Подготавливаю локальное распознавание. Не закрывай приложение."
-                                else -> "Установи GigaAM-v4 и Silero VAD в режиме разработчика, чтобы включить офлайн-распознавание."
+                                else -> "Установи GigaAM-v4 и Silero VAD, чтобы включить офлайн-распознавание."
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
+                        if (modelMissing) {
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = onInstallModel, modifier = Modifier.fillMaxWidth()) { Text("Установить модель") }
+                        }
                     }
                 }
             }
