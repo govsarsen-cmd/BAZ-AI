@@ -31,6 +31,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
 import com.bazassistant.app.commands.LocalCommandEngine
+import com.bazassistant.app.performance.PerfMonitor
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiSettingsActivity
@@ -98,7 +99,10 @@ class VoiceLoopActivity : Activity() {
         super.onCreate(savedInstanceState)
         BazAppearance.applySystemBars(this)
         commandEngine = LocalCommandEngine(this)
+        PerfMonitor.initialize(this)
         speechOutput = AndroidSpeechOutput(this)
+        speechOutput.onUtteranceRequested = { PerfMonitor.mark("tts_requested") }
+        speechOutput.onUtteranceStarted = { PerfMonitor.mark("tts_first_audio"); PerfMonitor.mark("ai_first_audio") }
         speechOutput.onSpeakingChanged = { speaking ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
@@ -154,6 +158,7 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeButton("НАСТРОЙКИ ИИ · ПРОВАЙДЕРЫ") {
             startActivity(Intent(this, AiSettingsActivity::class.java))
         }, topParams(8))
+        root.addView(makeButton("ЭКСПОРТ МЕТРИК CSV") { PerfMonitor.exportAndShare(this) }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
             aiHistory.clear()
             interpretationText.text = "Контекст разговора очищен."
@@ -536,6 +541,7 @@ class VoiceLoopActivity : Activity() {
                             vad.pop()
                             if (segment.samples.isNotEmpty()) {
                                 speechSamples = segment.samples
+                                PerfMonitor.begin("local"); PerfMonitor.mark("vad_segment")
                                 isListening = false
                                 break
                             }
@@ -583,6 +589,7 @@ class VoiceLoopActivity : Activity() {
             }
             return
         }
+        PerfMonitor.mark("speech_end")
         recognizeAndInterpret(samples)
     }
 
@@ -623,6 +630,7 @@ class VoiceLoopActivity : Activity() {
                 current.decode(stream)
                 result = current.getResult(stream).text.trim()
                 decodeMs = (SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000.0
+                PerfMonitor.mark("asr_done")
             } finally {
                 stream.release()
             }
@@ -638,6 +646,8 @@ class VoiceLoopActivity : Activity() {
                 return
             }
             val commandOutcome = commandEngine.execute(result)
+            PerfMonitor.mark("intent_done")
+            if (commandOutcome.handled) PerfMonitor.mark("action_done")
             runOnUiThread {
                 transcriptText.text = if (result.isBlank()) "(пустой результат)" else result
                 statusText.text = "Готово · Stage 6 · ${speechOutput.engineLabel}\n" +
@@ -725,6 +735,8 @@ class VoiceLoopActivity : Activity() {
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
         statusText.text = "Запрос отправлен · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён. Автоматических повторов и переключения провайдера нет."
 
+        PerfMonitor.setRoute("cloud")
+        PerfMonitor.mark("ai_request")
         activeAiCall = try {
             aiProviderClient.stream(
                 provider = provider,
@@ -733,7 +745,9 @@ class VoiceLoopActivity : Activity() {
                 history = historySnapshot,
                 userMessage = userText,
                 listener = object : AiProviderStreamListener {
+                    private var firstToken = true
                     override fun onDelta(text: String) {
+                        if (firstToken) { firstToken = false; PerfMonitor.mark("ai_first_token") }
                         answer.append(text)
                         val partial = answer.toString()
                         runOnUiThread {
@@ -814,6 +828,8 @@ class VoiceLoopActivity : Activity() {
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
         activeAiCall?.cancel()
         speechOutput.onSpeakingChanged = null
+        speechOutput.onUtteranceRequested = null
+        speechOutput.onUtteranceStarted = null
         aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()
