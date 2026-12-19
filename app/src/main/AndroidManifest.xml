@@ -83,4 +83,4 @@
             android:exported="false"
             android:label="BAZ AI · Провайдеры ИИ" />
     </application>
-</manifest>
+</manifest>        <activity\n            android:name=".DeveloperActivity"\n            android:exported="false"\n            android:label="BAZ · Режим разработчика" />\n\n
