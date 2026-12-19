@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bazassistant.app.ai.AiPrivacy
 
-private val BazBlue = Color(0xFF0A84FF)
+private val BazBlue = Color(0xFF0068CC)
 private val BazGreen = Color(0xFF34C759)
 private val BazRed = Color(0xFFFF3B30)
 private val BazMuted = Color(0xFF8E8E93)
@@ -293,7 +293,7 @@ private fun HomeScreen(
             }
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StateChip("Распознавание готово", !modelMissing && !hasError)
+                StateChip(if (modelMissing) "Модель не загружена" else "Распознавание готово", !modelMissing && !hasError)
                 StateChip(if (cloudAllowed) "Облачный ИИ: вкл" else "Облачный ИИ: выкл", cloudAllowed)
             }
             Spacer(Modifier.height(20.dp))
@@ -529,7 +529,22 @@ private fun RoundIconButton(label: String, glyph: String, onClick: () -> Unit) {
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(if (glyph == "sliders") "☷" else "•", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+            SliderGlyph(Modifier.size(21.dp), MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun SliderGlyph(modifier: Modifier = Modifier, tint: Color) {
+    Canvas(modifier) {
+        val x1 = size.width * 0.08f
+        val x2 = size.width * 0.92f
+        val ys = listOf(size.height * 0.22f, size.height * 0.50f, size.height * 0.78f)
+        val knobs = listOf(size.width * 0.36f, size.width * 0.68f, size.width * 0.45f)
+        ys.forEachIndexed { index, y ->
+            drawLine(tint.copy(alpha = 0.78f), Offset(x1, y), Offset(x2, y), 1.7.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(MaterialTheme.colorScheme.surface, 3.dp.toPx(), Offset(knobs[index], y))
+            drawCircle(tint, 3.dp.toPx(), Offset(knobs[index], y), style = Stroke(1.5.dp.toPx()))
         }
     }
 }
