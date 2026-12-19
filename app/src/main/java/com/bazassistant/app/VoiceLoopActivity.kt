@@ -50,6 +50,7 @@ import android.view.View
  */
 class VoiceLoopActivity : Activity() {
     private val palette: BazPalette by lazy { BazAppearance.palette(this) }
+    private val returnTranscriptOnly: Boolean by lazy { intent.getBooleanExtra(EXTRA_RETURN_TRANSCRIPT, false) }
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val FEATURE_DIM = 64
@@ -58,6 +59,8 @@ class VoiceLoopActivity : Activity() {
         private const val MAX_LISTEN_SECONDS = 20
         private const val PICK_VAD = 8401
         private const val REQUEST_MIC = 8402
+        const val EXTRA_RETURN_TRANSCRIPT = "baz_return_transcript"
+        const val EXTRA_RECOGNIZED_TEXT = "baz_recognized_text"
     }
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -454,6 +457,17 @@ class VoiceLoopActivity : Activity() {
                 decodeMs = (SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000.0
             } finally {
                 stream.release()
+            }
+            if (returnTranscriptOnly) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && result.isNotBlank()) {
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_RECOGNIZED_TEXT, result))
+                    } else {
+                        setResult(RESULT_CANCELED)
+                    }
+                    finish()
+                }
+                return
             }
             val commandOutcome = commandEngine.execute(result)
             runOnUiThread {
