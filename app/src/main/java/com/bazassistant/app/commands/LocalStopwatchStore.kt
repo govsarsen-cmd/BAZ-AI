@@ -81,7 +81,7 @@ class LocalStopwatchStore(context: Context) {
 
     private fun writeLaps(laps: List<Long>) {
         val array = JSONArray()
-        laps.forEach(array::put)
+        laps.forEach { array.put(it) }
         prefs.edit().putString(KEY_LAPS, array.toString()).apply()
     }
 
