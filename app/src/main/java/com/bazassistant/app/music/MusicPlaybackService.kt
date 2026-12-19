@@ -1,0 +1,223 @@
+package com.bazassistant.app.music
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.support.v4.media.session.MediaSessionCompat
+import android.util.Log
+import com.bazassistant.app.MainActivity
+import com.bazassistant.app.R
+
+/**
+ * Local audio playback service. Uses platform MediaSession so lock-screen and
+ * Bluetooth controls work without an additional runtime library.
+ */
+class MusicPlaybackService : Service() {
+    private var player: MediaPlayer? = null
+    private var session: MediaSession? = null
+    private val queue = mutableListOf<Uri>()
+    private var index = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        session = MediaSession(this, "BAZ Music").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = resume()
+                override fun onPause() = pause()
+                override fun onSkipToNext() = next()
+                override fun onSkipToPrevious() = previous()
+                override fun onStop() = stopPlayback()
+            })
+            isActive = true
+        }
+        publishState(PlaybackState.STATE_PAUSED)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_PLAY -> {
+                val raw = intent.getStringArrayListExtra(EXTRA_QUEUE).orEmpty()
+                if (raw.isNotEmpty()) {
+                    queue.clear()
+                    queue.addAll(raw.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() })
+                    index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+                } else {
+                    intent.getStringExtra(EXTRA_URI)?.let { value ->
+                        queue.clear()
+                        queue.add(Uri.parse(value))
+                        index = 0
+                    }
+                }
+                playCurrent()
+            }
+            ACTION_PAUSE -> pause()
+            ACTION_RESUME -> resume()
+            ACTION_NEXT -> next()
+            ACTION_PREVIOUS -> previous()
+            ACTION_STOP -> stopPlayback()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun playCurrent() {
+        val uri = queue.getOrNull(index) ?: return
+        releasePlayer()
+        try {
+            startForeground(NOTIFICATION_ID, notification("Загрузка трека", false))
+            player = MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build())
+                setDataSource(this@MusicPlaybackService, uri)
+                setOnPreparedListener {
+                    it.start()
+                    session?.setMetadata(android.media.MediaMetadata.Builder()
+                        .putString(android.media.MediaMetadata.METADATA_TITLE, uri.lastPathSegment ?: "Локальный трек")
+                        .build())
+                    publishState(PlaybackState.STATE_PLAYING)
+                    updateNotification(true)
+                }
+                setOnCompletionListener { next() }
+                setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "MediaPlayer error: $what/$extra")
+                    publishState(PlaybackState.STATE_ERROR)
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    true
+                }
+                prepareAsync()
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to play local audio", error)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun resume() {
+        val current = player
+        if (current == null) {
+            playCurrent()
+            return
+        }
+        runCatching { current.start() }
+        publishState(PlaybackState.STATE_PLAYING)
+        updateNotification(true)
+    }
+
+    private fun pause() {
+        runCatching { player?.pause() }
+        publishState(PlaybackState.STATE_PAUSED)
+        updateNotification(false)
+    }
+
+    private fun next() {
+        if (queue.isEmpty()) return
+        index = (index + 1) % queue.size
+        playCurrent()
+    }
+
+    private fun previous() {
+        if (queue.isEmpty()) return
+        index = if (index <= 0) queue.lastIndex else index - 1
+        playCurrent()
+    }
+
+    private fun stopPlayback() {
+        releasePlayer()
+        publishState(PlaybackState.STATE_STOPPED)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun publishState(state: Int) {
+        val position = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+        val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_STOP
+        session?.setPlaybackState(PlaybackState.Builder()
+            .setActions(actions)
+            .setState(state, position, if (state == PlaybackState.STATE_PLAYING) 1f else 0f)
+            .build())
+    }
+
+    private fun notification(title: String, playing: Boolean): Notification {
+        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(this)
+        return builder.setContentTitle("BAZ Music")
+            .setContentText(title)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentIntent(open)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(android.R.drawable.ic_media_previous, "Предыдущий", action(ACTION_PREVIOUS, 2))
+            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (playing) "Пауза" else "Продолжить", action(if (playing) ACTION_PAUSE else ACTION_RESUME, 3))
+            .addAction(android.R.drawable.ic_media_next, "Следующий", action(ACTION_NEXT, 4))
+            .setStyle(Notification.MediaStyle().setMediaSession(session?.sessionToken))
+            .setOngoing(playing)
+            .build()
+    }
+
+    private fun action(action: String, request: Int): PendingIntent {
+        val intent = Intent(this, MusicPlaybackService::class.java).setAction(action)
+        return PendingIntent.getService(this, request, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun updateNotification(playing: Boolean) {
+        val title = queue.getOrNull(index)?.lastPathSegment ?: "Локальная музыка"
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(title, playing))
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "BAZ Music", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun releasePlayer() {
+        runCatching { player?.stop() }
+        runCatching { player?.release() }
+        player = null
+    }
+
+    override fun onDestroy() {
+        releasePlayer()
+        session?.isActive = false
+        session?.release()
+        session = null
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_PLAY = "com.bazassistant.app.music.PLAY"
+        const val ACTION_PAUSE = "com.bazassistant.app.music.PAUSE"
+        const val ACTION_RESUME = "com.bazassistant.app.music.RESUME"
+        const val ACTION_NEXT = "com.bazassistant.app.music.NEXT"
+        const val ACTION_PREVIOUS = "com.bazassistant.app.music.PREVIOUS"
+        const val ACTION_STOP = "com.bazassistant.app.music.STOP"
+        const val EXTRA_URI = "music_uri"
+        const val EXTRA_QUEUE = "music_queue"
+        const val EXTRA_INDEX = "music_index"
+        private const val CHANNEL_ID = "baz_music_playback"
+        private const val NOTIFICATION_ID = 7301
+        private const val TAG = "BAZMusic"
+    }
+}
