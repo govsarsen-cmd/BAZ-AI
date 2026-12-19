@@ -1,6 +1,7 @@
 package com.bazassistant.app.commands
 
 import android.content.Context
+import android.app.ActivityManager
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
@@ -154,6 +155,23 @@ class LocalCommandEngine(context: Context) {
 
         dispatchCatalog(text)?.let { return it }
 
+        if (text.contains("центр управления") || text.contains("управление телефоном") ||
+            text.contains("состояние телефона")) {
+            return openDeviceControlCenter()
+        }
+        if (text.contains("оперативн") && (text.contains("памят") || text.contains("сколько"))) {
+            return ramStatus()
+        }
+        if (text.contains("настройк") && text.contains("уведомлен")) {
+            return openSystemSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS, "настройки уведомлений")
+        }
+        if (text.contains("настройк") && text.contains("приложен")) {
+            return openSystemSettings(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, "управление приложениями")
+        }
+        if (text.contains("настройк") && text.contains("звук")) {
+            return openSystemSettings(Settings.ACTION_SOUND_SETTINGS, "настройки звука")
+        }
+
         if (text.contains("таймер")) {
             val seconds = parseTimerSeconds(text)
                 ?: return outcome(true,
@@ -212,6 +230,35 @@ class LocalCommandEngine(context: Context) {
             }
         } catch (_: Exception) {
             outcome(false, "Не удалось открыть $label.", "Не удалось открыть $label.")
+        }
+    }
+
+    private fun openDeviceControlCenter(): CommandOutcome {
+        return try {
+            val intent = Intent(appContext, com.bazassistant.app.SystemControlCenterActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
+            outcome(true, "Открываю центр управления телефоном.", "Открываю центр управления телефоном.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось открыть центр управления.", "Не удалось открыть центр управления телефоном.")
+        }
+    }
+
+    private fun ramStatus(): CommandOutcome {
+        return try {
+            val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val info = ActivityManager.MemoryInfo()
+            manager.getMemoryInfo(info)
+            val free = formatBytes(info.availMem)
+            val total = formatBytes(info.totalMem)
+            val percent = if (info.totalMem > 0L) (info.availMem * 100L / info.totalMem).toInt() else 0
+            outcome(
+                true,
+                "Оперативная память: свободно $free из $total (примерно $percent%).",
+                "Свободно $free оперативной памяти из $total."
+            )
+        } catch (_: Exception) {
+            outcome(false, "Не удалось получить сведения об оперативной памяти.", "Не удалось проверить оперативную память.")
         }
     }
 
