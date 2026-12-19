@@ -266,9 +266,11 @@ private fun HomeScreen(
     onSuggestion: (String) -> Unit
 ) {
     val modelMissing = status.contains("нет модели", true) || status.contains("не найдена", true)
+    val modelLoading = status.contains("загружа", true) && !modelMissing
     val hasError = status.contains("ошибка", true) || status.contains("не удалось", true)
     val orbState = when {
         hasError -> OrbState.ERROR
+        modelLoading -> OrbState.LOADING
         listening -> OrbState.LISTENING
         speaking -> OrbState.SPEAKING
         status.contains("распозна", true) || status.contains("обрабаты", true) -> OrbState.THINKING
@@ -302,6 +304,7 @@ private fun HomeScreen(
                     OrbState.IDLE -> "Я слушаю, когда ты готов"
                     OrbState.LISTENING -> "Я тебя слушаю"
                     OrbState.THINKING -> "Секунду, думаю…"
+                    OrbState.LOADING -> "Загружаю модель…"
                     OrbState.SPEAKING -> "Отвечаю"
                     OrbState.ERROR -> "Что-то пошло не так"
                 },
@@ -318,7 +321,7 @@ private fun HomeScreen(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (modelMissing) {
+            if (modelMissing || modelLoading) {
                 Spacer(Modifier.height(12.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -327,9 +330,10 @@ private fun HomeScreen(
                     tonalElevation = 1.dp
                 ) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("Модель ещё не установлена", fontWeight = FontWeight.SemiBold)
+                        Text(if (modelLoading) "Загрузка модели" else "Модель ещё не установлена", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Установи GigaAM-v4 и Silero VAD в режиме разработчика, чтобы включить офлайн-распознавание.",
+                            if (modelLoading) "Подготавливаю локальное распознавание. Не закрывай приложение."
+                            else "Установи GigaAM-v4 и Silero VAD в режиме разработчика, чтобы включить офлайн-распознавание.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp
                         )
@@ -375,7 +379,7 @@ private fun HomeScreen(
     }
 }
 
-private enum class OrbState { IDLE, LISTENING, THINKING, SPEAKING, ERROR }
+private enum class OrbState { IDLE, LISTENING, THINKING, LOADING, SPEAKING, ERROR }
 
 @Composable
 private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion: Boolean = false) {
