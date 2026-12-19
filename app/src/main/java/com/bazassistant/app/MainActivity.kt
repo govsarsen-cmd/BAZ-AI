@@ -123,7 +123,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
-        rootFrame = FrameLayout(this)
+        rootFrame = FrameLayout(this).apply { setBackgroundColor(palette.background) }
         wallpaperView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             alpha = 0.16f
