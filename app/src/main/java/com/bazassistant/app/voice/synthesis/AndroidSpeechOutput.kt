@@ -13,6 +13,7 @@ class AndroidSpeechOutput(context: Context) {
     @Volatile private var pendingText: String? = null
     @Volatile var onSpeakingChanged: ((Boolean) -> Unit)? = null
     @Volatile var onReadyChanged: (() -> Unit)? = null
+    @Volatile var onUtteranceRequested: (() -> Unit)? = null
     @Volatile var onUtteranceStarted: (() -> Unit)? = null
     @Volatile
     var engineLabel: String = "TTS загружается"
@@ -80,6 +81,7 @@ class AndroidSpeechOutput(context: Context) {
             return false
         }
         utteranceCounter += 1
+        onUtteranceRequested?.invoke()
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
         return current.speak(text, TextToSpeech.QUEUE_ADD, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
     }
@@ -250,6 +252,7 @@ class AndroidSpeechOutput(context: Context) {
             return false
         }
         utteranceCounter += 1
+        onUtteranceRequested?.invoke()
         try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
         return current.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
     }
