@@ -96,12 +96,12 @@ object PerfMonitor {
         return stages.associate { (from, to) -> "$from->$to" to percentiles(route, from, to) }
     }
 
-    fun report(): String = listOf("local", "cloud").joinToString("\\n\\n") { route ->
+    fun report(): String = listOf("local", "cloud").joinToString("\n\n") { route ->
         val title = if (route == "local") "ЛОКАЛЬНЫЙ МАРШРУТ" else "ОБЛАЧНЫЙ МАРШРУТ"
         val rows = summary(route).map { (stage, stats) ->
             "$stage · n=${stats.count} · p50=${"%.1f".format(Locale.US, stats.p50Ms)} ms · p95=${"%.1f".format(Locale.US, stats.p95Ms)} ms"
         }
-        title + "\\n" + rows.joinToString("\\n")
+        title + "\n" + rows.joinToString("\n")
     }
 
     fun percentile(values: List<Double>, quantile: Double): Double {
