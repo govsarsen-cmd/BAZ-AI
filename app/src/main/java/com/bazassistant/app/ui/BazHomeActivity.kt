@@ -536,6 +536,7 @@ private fun RoundIconButton(label: String, glyph: String, onClick: () -> Unit) {
 
 @Composable
 private fun SliderGlyph(modifier: Modifier = Modifier, tint: Color) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
     Canvas(modifier) {
         val x1 = size.width * 0.08f
         val x2 = size.width * 0.92f
@@ -543,7 +544,7 @@ private fun SliderGlyph(modifier: Modifier = Modifier, tint: Color) {
         val knobs = listOf(size.width * 0.36f, size.width * 0.68f, size.width * 0.45f)
         ys.forEachIndexed { index, y ->
             drawLine(tint.copy(alpha = 0.78f), Offset(x1, y), Offset(x2, y), 1.7.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(MaterialTheme.colorScheme.surface, 3.dp.toPx(), Offset(knobs[index], y))
+            drawCircle(surfaceColor, 3.dp.toPx(), Offset(knobs[index], y))
             drawCircle(tint, 3.dp.toPx(), Offset(knobs[index], y), style = Stroke(1.5.dp.toPx()))
         }
     }
