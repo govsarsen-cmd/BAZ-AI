@@ -405,8 +405,8 @@ class AssistantController(
         transition(AssistantUiEvent.LocalCommandStarted)
         emitState("Выполняю локальную команду…")
         val outcome = commandEngine.execute(userText)
+        mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
         if (outcome.handled) {
-            mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
             deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
         } else requestCloudAnswer(userText)
     }
