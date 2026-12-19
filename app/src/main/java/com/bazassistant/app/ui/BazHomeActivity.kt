@@ -56,7 +56,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import com.bazassistant.app.ai.AiPrivacy
 
-private val BazBlue = Color(0xFF0068CC)
 private val BazAccent = Color(0xFF0A84FF)
 private val BazGreen = Color(0xFF34C759)
 private val BazRed = Color(0xFFFF3B30)
@@ -490,11 +489,11 @@ private fun HomeScreen(
                 border = androidx.compose.foundation.BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("ТВОЯ ФРАЗА", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("ТВОЯ ФРАЗА", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(8.dp))
                     Text(transcript, style = MaterialTheme.typography.headlineSmall, lineHeight = 27.sp)
                     HorizontalDivider(Modifier.padding(vertical = 15.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    Text("ОТВЕТ БАЗ", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("ОТВЕТ БАЗ", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(8.dp))
                     Text(answer, style = MaterialTheme.typography.bodyLarge, lineHeight = 23.sp)
                 }
@@ -736,7 +735,7 @@ private fun SuggestionPill(text: String, onClick: (String) -> Unit) {
             Modifier.heightIn(min = 48.dp).padding(horizontal = 15.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("✦", color = BazBlue, fontSize = 16.sp)
+            Text("✦", color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
             Spacer(Modifier.width(11.dp))
             Text(text, fontSize = 13.sp)
             Spacer(Modifier.weight(1f))
@@ -796,7 +795,7 @@ private fun CommandsSheet() {
         }
         groups.forEach { group ->
             item {
-                Text(group.first, color = BazBlue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp, top = 12.dp))
+                Text(group.first, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp, top = 12.dp))
                 Surface(color = MaterialTheme.colorScheme.background, shape = BazCardShape) {
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         group.second.forEachIndexed { index, command ->
@@ -842,7 +841,7 @@ private fun SettingsScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                    Text("‹ Назад", color = BazBlue)
+                    Text("‹ Назад", color = MaterialTheme.colorScheme.primary)
                 }
                 Text("Настройки", style = MaterialTheme.typography.headlineMedium, letterSpacing = (-0.7).sp)
             }
@@ -941,7 +940,7 @@ private fun SettingRow(title: String, subtitle: String, trailing: String, onClic
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(trailing, color = BazBlue, fontSize = 13.sp)
+        Text(trailing, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
     }
 }
 
@@ -998,7 +997,7 @@ private fun OnboardingScreen(
             repeat(3) { index ->
                 Box(
                     Modifier.width(if (index == step) 24.dp else 7.dp).height(7.dp)
-                        .clip(CircleShape).background(if (index == step) BazBlue else MaterialTheme.colorScheme.outlineVariant)
+                        .clip(CircleShape).background(if (index == step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                 )
             }
         }
