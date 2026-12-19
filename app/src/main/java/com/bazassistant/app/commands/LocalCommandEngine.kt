@@ -22,6 +22,40 @@ data class CommandOutcome(
  */
 class LocalCommandEngine(context: Context) {
     private val appContext = context.applicationContext
+    private val numberParser = NumberParser()
+    private val appResolver = AppResolver(appContext)
+    private val intentCatalog by lazy {
+        runCatching { IntentCatalog.fromAssets(appContext) }.getOrNull()
+    }
+    private val commandHandlers = CommandHandlerRegistry().apply {
+        register("TIMER_START") { match ->
+            val seconds = numberParser.parseDurationSeconds(match.slots["duration"] ?: match.normalizedText)
+            if (seconds == null) {
+                outcome(true, "Не понял длительность таймера.", "На какое время поставить таймер?")
+            } else {
+                setTimer(seconds)
+            }
+        }
+        register("TORCH_ON") { setFlashlight(true) }
+        register("TORCH_OFF") { setFlashlight(false) }
+        register("VOLUME_DOWN") { adjustVolume(true) }
+        register("VOLUME_UP") { adjustVolume(false) }
+        register("APP_LAUNCH") { match ->
+            val query = match.slots["app"].orEmpty()
+            val app = appResolver.resolve(query)
+            when {
+                query.isBlank() -> outcome(true, "Не указано приложение.", "Какое приложение открыть?")
+                app == null -> outcome(true, "Не нашёл приложение «$query».", "Не нашёл приложение $query. Назови его точнее.")
+                appResolver.launch(app) -> outcome(true, "Открываю ${app.label}.", "Открываю ${app.label}.")
+                else -> outcome(false, "Не удалось открыть ${app.label}.", "Не удалось открыть ${app.label}.")
+            }
+        }
+    }
+
+    private fun dispatchCatalog(text: String): CommandOutcome? {
+        val catalog = intentCatalog ?: return null
+        return commandHandlers.dispatch(catalog, text)
+    }
 
     fun execute(rawText: String): CommandOutcome {
         val text = normalize(rawText)
@@ -29,6 +63,8 @@ class LocalCommandEngine(context: Context) {
             return outcome(false, "Не расслышал команду. Повтори, пожалуйста.",
                 "Не расслышал команду. Повтори, пожалуйста.")
         }
+
+        dispatchCatalog(text)?.let { return it }
 
         if (text.contains("таймер")) {
             val seconds = parseTimerSeconds(text)
@@ -183,17 +219,8 @@ class LocalCommandEngine(context: Context) {
     }
 
     private fun requestedApp(text: String): Pair<String, String>? {
-        val hasOpenVerb = listOf("открой", "запусти", "включи", "покажи").any { text.contains(it) }
-        if (!hasOpenVerb) return null
-        return when {
-            text.contains("telegram") || text.contains("телеграм") ->
-                "Telegram" to "org.telegram.messenger"
-            text.contains("soundcloud") || text.contains("саундклауд") || text.contains("саунд клауд") ->
-                "SoundCloud" to "com.soundcloud.android"
-            text.contains("youtube") || text.contains("ютуб") ->
-                "YouTube" to "com.google.android.youtube"
-            else -> null
-        }
+        val app = appResolver.resolveFromCommand(text) ?: return null
+        return app.label to app.packageName
     }
 
     private fun isQuieter(text: String): Boolean =
@@ -225,43 +252,8 @@ class LocalCommandEngine(context: Context) {
         return value
     }
 
-    private fun parseTimerSeconds(text: String): Long? {
-        val unitMatch = Regex("(секунд(?:а|ы|у)?|минут(?:а|ы|у)?|час(?:а|ов)?)").find(text)
-            ?: return null
-        val beforeUnit = text.substring(0, unitMatch.range.first)
-        val digit = Regex("(\\d+)\\s*$").find(beforeUnit)
-        val amount = if (digit != null) {
-            digit.groupValues[1].toLongOrNull()
-        } else {
-            val words = beforeUnit.split(Regex("\\s+")).takeLast(4)
-            parseSpokenNumber(words)
-        } ?: return null
-
-        val factor = when {
-            unitMatch.value.startsWith("мин") -> 60L
-            unitMatch.value.startsWith("час") -> 3_600L
-            else -> 1L
-        }
-        return try { Math.multiplyExact(amount, factor) } catch (_: ArithmeticException) { null }
-    }
-
-    private fun parseSpokenNumber(words: List<String>): Long? {
-        var total = 0L
-        var current = 0L
-        var found = false
-        for (word in words) {
-            val number = numberWords[word] ?: continue
-            found = true
-            if (number >= 100) {
-                current = (if (current == 0L) 1L else current) * number
-                total += current
-                current = 0L
-            } else {
-                current += number
-            }
-        }
-        return if (found) total + current else null
-    }
+    private fun parseTimerSeconds(text: String): Long? =
+        numberParser.parseDurationSeconds(text)
 
     private fun formatDuration(seconds: Long): String = when {
         seconds % 3_600L == 0L -> "${seconds / 3_600L} ч."
