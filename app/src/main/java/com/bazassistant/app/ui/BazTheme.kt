@@ -1,7 +1,6 @@
 package com.bazassistant.app.ui
 
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -14,15 +13,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import com.bazassistant.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bazassistant.app.R
 
 private val InterFont = FontFamily(Font(R.font.inter_variable))
 
 private val CleanLight = lightColorScheme(
-    primary = Color(0xFF0068CC),
+    primary = Color(0xFF0A84FF),
     onPrimary = Color.White,
     secondary = Color(0xFF526477),
     background = Color(0xFFF2F2F7),
@@ -77,21 +76,25 @@ fun BazTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val useDark = darkMode
     val colors = when (style) {
-        BazStyle.CLEAN -> if (useDark) CleanDark else CleanLight
+        BazStyle.CLEAN -> if (darkMode) CleanDark else CleanLight
         BazStyle.MATERIAL -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (darkMode) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else {
-            if (useDark) MaterialFallbackDark else MaterialFallbackLight
+            if (darkMode) MaterialFallbackDark else MaterialFallbackLight
         }
     }
     val type = Typography(
+        displayLarge = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.Bold, fontSize = 42.sp, lineHeight = 48.sp),
         headlineLarge = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp),
-        headlineMedium = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 35.sp),
-        titleLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp),
-        bodyLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 23.sp),
-        bodyMedium = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp)
+        headlineMedium = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 35.sp),
+        headlineSmall = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
+        titleLarge = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp),
+        titleMedium = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+        bodyLarge = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontSize = 16.sp, lineHeight = 23.sp),
+        bodyMedium = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontSize = 14.sp, lineHeight = 20.sp),
+        labelLarge = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+        labelMedium = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
     )
     MaterialTheme(
         colorScheme = colors,
@@ -99,7 +102,7 @@ fun BazTheme(
         shapes = Shapes(
             extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
             small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-            medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
             large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
             extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(30.dp)
         ),
