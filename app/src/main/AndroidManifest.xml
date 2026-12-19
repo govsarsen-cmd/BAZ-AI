@@ -49,6 +49,10 @@
             android:exported="false"
             android:label="GigaAM-v4 ASR test" />
         <activity
+            android:name=".CustomCommandsActivity"
+            android:exported="false"
+            android:label="BAZ · Мои команды" />
+        <activity
             android:name=".VoiceLoopActivity"
             android:exported="false"
             android:label="BAZ Voice Loop" />
