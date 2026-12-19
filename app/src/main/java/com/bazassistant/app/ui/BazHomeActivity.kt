@@ -138,7 +138,7 @@ class BazHomeActivity : ComponentActivity() {
                         BazUiPrefs.completeOnboarding(this)
                         page = BazPage.HOME
                     },
-                    onDeveloper = { startActivity(Intent().setClassName(this, "com.bazassistant.app.DeveloperActivity")) },
+                    onDeveloper = { startActivity(Intent().setClassName(this, "com.bazassistant.app.MainActivity")) },
                     onAiSettings = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity")) },
                     onMusic = { startActivity(Intent().setClassName(this, "com.bazassistant.app.music.MusicActivity")) },
                     onInfo = { infoDialog = it },
@@ -623,6 +623,12 @@ private fun CommandsSheet() {
     }
 }
 
+private fun BazStyle.label(): String = when (this) {
+    BazStyle.AUTO -> "Авто · Material 3 Expressive"
+    BazStyle.CLEAN -> "БАЗ · Clean"
+    BazStyle.MATERIAL -> "Material 3 Expressive"
+}
+
 @Composable
 private fun SettingsScreen(
     modifier: Modifier,
@@ -684,8 +690,14 @@ private fun SettingsScreen(
                 DividerLine()
                 SettingToggleRow("Уменьшить анимации", "Более спокойные переходы", reduceMotion, onReduceMotion)
                 DividerLine()
-                SettingRow("Стиль", if (style == BazStyle.CLEAN) "БАЗ · минималистичный" else "Material You", "Изменить") {
-                    onStyle(if (style == BazStyle.CLEAN) BazStyle.MATERIAL else BazStyle.CLEAN)
+                SettingRow("Стиль", style.label(), "Изменить") {
+                    onStyle(
+                        when (style) {
+                            BazStyle.AUTO -> BazStyle.CLEAN
+                            BazStyle.CLEAN -> BazStyle.MATERIAL
+                            BazStyle.MATERIAL -> BazStyle.AUTO
+                        }
+                    )
                 }
             }
         }
