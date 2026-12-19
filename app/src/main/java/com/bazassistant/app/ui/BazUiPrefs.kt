@@ -13,9 +13,11 @@ object BazUiPrefs {
 
     fun style(context: Context): BazStyle =
         runCatching {
-            BazStyle.valueOf(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_STYLE, BazStyle.MATERIAL.name) ?: BazStyle.MATERIAL.name)
-        }.getOrDefault(BazStyle.MATERIAL)
+            BazStyle.valueOf(
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_STYLE, BazStyle.CLEAN.name) ?: BazStyle.CLEAN.name
+            )
+        }.getOrDefault(BazStyle.CLEAN)
 
     fun darkMode(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DARK, false)
