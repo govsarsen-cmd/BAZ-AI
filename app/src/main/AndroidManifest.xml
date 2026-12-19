@@ -38,19 +38,28 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <meta-data
+            android:name="android.app.shortcuts"
+            android:resource="@xml/baz_shortcuts" />
+
         <activity
             android:name=".music.MusicActivity"
             android:exported="false"
             android:label="BAZ Music" />
 
         <activity
-            android:name=".MainActivity"
-            android:exported="true">
+            android:name=".ui.BazHomeActivity"
+            android:exported="true"
+            android:label="БАЗ">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false" />
 
         <activity
             android:name=".DeveloperActivity"
