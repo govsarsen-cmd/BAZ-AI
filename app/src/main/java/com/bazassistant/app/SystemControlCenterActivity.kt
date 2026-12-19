@@ -24,6 +24,7 @@ import java.util.Locale
 
 /** A transparent, user-driven hub for device status and supported Android settings. */
 class SystemControlCenterActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     private lateinit var statsText: TextView
     private lateinit var capabilityText: TextView
     private lateinit var brightnessLabel: TextView
@@ -31,9 +32,10 @@ class SystemControlCenterActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BazAppearance.applySystemBars(this)
         title = "BAZ · Управление телефоном"
-        window.statusBarColor = Color.rgb(12, 19, 33)
-        window.navigationBarColor = Color.rgb(12, 19, 33)
+        window.statusBarColor = palette.background
+        window.navigationBarColor = palette.background
         buildScreen()
     }
 
@@ -47,21 +49,21 @@ class SystemControlCenterActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
-            setBackgroundColor(Color.rgb(12, 19, 33))
+            setBackgroundColor(palette.background)
         }
-        root.addView(label("ЦЕНТР УПРАВЛЕНИЯ BAZ", 23f, Color.WHITE, true))
+        root.addView(label("ЦЕНТР УПРАВЛЕНИЯ BAZ", 23f, palette.primary, true))
         root.addView(label(
             "Локальная информация о телефоне и быстрый переход к системным настройкам. " +
                 "Защищённые параметры меняются только после разрешения Android.",
-            14f, 0xFFD2DAE7.toInt(), false, 8
+            14f, palette.muted, false, 8
         ))
 
         root.addView(sectionTitle("СОСТОЯНИЕ УСТРОЙСТВА", 20))
-        statsText = label("Загружаю сведения…", 15f, Color.WHITE, false, 8)
+        statsText = label("Загружаю сведения…", 15f, palette.primary, false, 8)
         root.addView(statsText)
 
         root.addView(sectionTitle("ЯРКОСТЬ ЭКРАНА", 22))
-        brightnessLabel = label("Текущая яркость", 14f, 0xFFD2DAE7.toInt(), false, 6)
+        brightnessLabel = label("Текущая яркость", 14f, palette.muted, false, 6)
         root.addView(brightnessLabel)
         brightnessSeek = SeekBar(this).apply {
             max = 255
@@ -83,13 +85,13 @@ class SystemControlCenterActivity : Activity() {
             })
         }
         root.addView(brightnessSeek, params(4))
-        root.addView(actionButton("РАЗРЕШИТЬ ИЗМЕНЕНИЕ ЯРКОСТИ", 0xFF344D6B.toInt()) {
+        root.addView(actionButton("РАЗРЕШИТЬ ИЗМЕНЕНИЕ ЯРКОСТИ", palette.raised) {
             openWriteSettingsAccess()
         }, params(8))
         root.addView(label(
             "Для изменения яркости Android требует отдельное разрешение «Изменение системных настроек». " +
                 "БАЗ не включает его автоматически.",
-            12f, 0xFFEFC28D.toInt(), false, 6
+            12f, palette.accent, false, 6
         ))
 
         root.addView(sectionTitle("СИСТЕМНЫЕ РАЗДЕЛЫ", 24))
@@ -104,10 +106,10 @@ class SystemControlCenterActivity : Activity() {
         addSettingButton(root, "Общие настройки", Settings.ACTION_SETTINGS)
 
         root.addView(sectionTitle("ВОЗМОЖНОСТИ И ДОСТУП", 24))
-        capabilityText = label("", 14f, 0xFFD2DAE7.toInt(), false, 8)
+        capabilityText = label("", 14f, palette.muted, false, 8)
         root.addView(capabilityText)
 
-        root.addView(actionButton("ОБНОВИТЬ СОСТОЯНИЕ", 0xFF2A6FE6.toInt()) {
+        root.addView(actionButton("ОБНОВИТЬ СОСТОЯНИЕ", palette.accent) {
             refreshStatus()
             refreshBrightness()
         }, params(18))
@@ -123,7 +125,7 @@ class SystemControlCenterActivity : Activity() {
         action: String,
         extras: Map<String, String> = emptyMap()
     ) {
-        root.addView(actionButton(label, 0xFF26384F.toInt()) {
+        root.addView(actionButton(label, palette.surface) {
             openSettings(action, extras)
         }, params(8))
     }
@@ -194,7 +196,7 @@ class SystemControlCenterActivity : Activity() {
     }
 
     private fun sectionTitle(value: String, top: Int): TextView =
-        label(value, 12f, 0xFF91AED8.toInt(), true, top)
+        label(value, 12f, palette.accent, true, top)
 
     private fun label(value: String, size: Float, color: Int, bold: Boolean, top: Int = 0): TextView =
         TextView(this).apply {
@@ -212,7 +214,7 @@ class SystemControlCenterActivity : Activity() {
             text = value
             textSize = 13f
             isAllCaps = false
-            setTextColor(Color.WHITE)
+            setTextColor(palette.primary)
             setBackgroundColor(color)
             minHeight = dp(48)
             setOnClickListener { click() }
