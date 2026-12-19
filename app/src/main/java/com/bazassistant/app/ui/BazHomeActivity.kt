@@ -8,54 +8,42 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bazassistant.app.ai.AiPrivacy
+
+private val BazBlue = Color(0xFF0A84FF)
+private val BazGreen = Color(0xFF34C759)
+private val BazRed = Color(0xFFFF3B30)
+private val BazMuted = Color(0xFF8E8E93)
+private val BazCardShape = RoundedCornerShape(20.dp)
 
 class BazHomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,34 +59,48 @@ class BazHomeActivity : ComponentActivity() {
             var style by rememberSaveable { mutableStateOf(initialStyle) }
             var darkMode by rememberSaveable { mutableStateOf(initialDark) }
             var reduceMotion by rememberSaveable { mutableStateOf(initialReduceMotion) }
-            var cloudTextAllowed by rememberSaveable { mutableStateOf(initialCloudConsent) }
-            var page by rememberSaveable {
-                mutableStateOf(if (showOnboarding) BazPage.ONBOARDING else BazPage.HOME)
-            }
-            var assistantStatus by rememberSaveable { mutableStateOf("Готов к работе") }
-            var assistantTranscript by rememberSaveable { mutableStateOf("Здесь появится распознанная речь.") }
-            var assistantAnswer by rememberSaveable { mutableStateOf("Нажми на круг, чтобы начать говорить.") }
-            var assistantListening by rememberSaveable { mutableStateOf(false) }
+            var cloudAllowed by rememberSaveable { mutableStateOf(initialCloudConsent) }
+            var page by rememberSaveable { mutableStateOf(if (showOnboarding) BazPage.ONBOARDING else BazPage.HOME) }
+            var status by rememberSaveable { mutableStateOf("Распознавание готово") }
+            var transcript by rememberSaveable { mutableStateOf("Здесь появится твоя фраза") }
+            var answer by rememberSaveable { mutableStateOf("Скажи, что нужно сделать — я помогу.") }
+            var listening by rememberSaveable { mutableStateOf(false) }
+            var speaking by rememberSaveable { mutableStateOf(false) }
+            var commandsOpen by rememberSaveable { mutableStateOf(false) }
+            var infoDialog by rememberSaveable { mutableStateOf<String?>(null) }
 
             val controller = remember {
                 AssistantController(applicationContext, object : AssistantController.Listener {
-                    override fun onState(text: String, listening: Boolean) {
-                        assistantStatus = text
-                        assistantListening = listening
+                    override fun onState(text: String, isListening: Boolean) {
+                        status = text
+                        listening = isListening
                     }
-                    override fun onTranscript(text: String) { assistantTranscript = text }
-                    override fun onAnswer(text: String) { assistantAnswer = text }
-                    override fun onError(text: String) { assistantStatus = text; assistantListening = false }
+                    override fun onTranscript(text: String) { transcript = text }
+                    override fun onAnswer(text: String) { answer = text }
+                    override fun onError(text: String) {
+                        status = text
+                        listening = false
+                        speaking = false
+                    }
+                    override fun onSpeakingChanged(value: Boolean) { speaking = value }
                 })
             }
-            LaunchedEffect(controller) { assistantStatus = controller.modelStatus() }
+            LaunchedEffect(controller) { status = controller.modelStatus() }
             DisposableEffect(controller) { onDispose { controller.close() } }
-            val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                if (granted) controller.startListening()
-                else assistantStatus = "Разрешение на микрофон не выдано."
+
+            val microphonePermission = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) controller.startListening() else status = "Разрешение на микрофон не выдано."
+            }
+            val requestMic: () -> Unit = {
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    Unit
+                } else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
             }
             val toggleVoice: () -> Unit = {
                 if (controller.isListening) controller.stopListening()
+                else if (speaking) controller.stopSpeaking()
                 else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     controller.startListening()
                 } else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -109,50 +111,48 @@ class BazHomeActivity : ComponentActivity() {
                     page = page,
                     onPage = { page = it },
                     style = style,
-                    onStyle = {
-                        style = it
-                        BazUiPrefs.saveStyle(this, it)
-                    },
+                    onStyle = { style = it; BazUiPrefs.saveStyle(this, it) },
                     darkMode = darkMode,
-                    onDarkMode = {
-                        darkMode = it
-                        BazUiPrefs.saveDarkMode(this, it)
-                    },
+                    onDarkMode = { darkMode = it; BazUiPrefs.saveDarkMode(this, it) },
                     reduceMotion = reduceMotion,
-                    onReduceMotion = {
-                        reduceMotion = it
-                        BazUiPrefs.saveReduceMotion(this, it)
-                    },
-                    cloudTextAllowed = cloudTextAllowed,
-                    onCloudTextAllowed = {
-                        cloudTextAllowed = it
+                    onReduceMotion = { reduceMotion = it; BazUiPrefs.saveReduceMotion(this, it) },
+                    cloudAllowed = cloudAllowed,
+                    onCloudAllowed = {
+                        cloudAllowed = it
                         AiPrivacy.setCloudTextAllowed(this, it)
                     },
-                    assistantStatus = assistantStatus,
-                    assistantTranscript = assistantTranscript,
-                    assistantAnswer = assistantAnswer,
-                    assistantListening = assistantListening,
+                    status = status,
+                    transcript = transcript,
+                    answer = answer,
+                    listening = listening,
+                    speaking = speaking,
                     onToggleVoice = toggleVoice,
+                    onRequestMic = requestMic,
                     onFinishOnboarding = {
                         BazUiPrefs.completeOnboarding(this)
                         page = BazPage.HOME
                     },
-                    onDeveloperMode = {
-                        startActivity(Intent().setClassName(this, "com.bazassistant.app.DeveloperActivity"))
-                    },
-                    onAiSettings = {
-                        startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity"))
-                    },
-                    onMusic = {
-                        startActivity(Intent().setClassName(this, "com.bazassistant.app.music.MusicActivity"))
-                    }
+                    onDeveloper = { startActivity(Intent().setClassName(this, "com.bazassistant.app.DeveloperActivity")) },
+                    onAiSettings = { startActivity(Intent().setClassName(this, "com.bazassistant.app.ai.AiSettingsActivity")) },
+                    onMusic = { startActivity(Intent().setClassName(this, "com.bazassistant.app.music.MusicActivity")) },
+                    onInfo = { infoDialog = it },
+                    commandsOpen = commandsOpen,
+                    onCommandsOpen = { commandsOpen = it }
                 )
+                if (infoDialog != null) {
+                    AlertDialog(
+                        onDismissRequest = { infoDialog = null },
+                        title = { Text(infoDialog ?: "") },
+                        text = { Text(settingDescription(infoDialog ?: "")) },
+                        confirmButton = { TextButton(onClick = { infoDialog = null }) { Text("Понятно") } }
+                    )
+                }
             }
         }
     }
 }
 
-private enum class BazPage { HOME, COMMANDS, SETTINGS, ONBOARDING }
+private enum class BazPage { HOME, SETTINGS, ONBOARDING }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -165,371 +165,598 @@ private fun BazRoot(
     onDarkMode: (Boolean) -> Unit,
     reduceMotion: Boolean,
     onReduceMotion: (Boolean) -> Unit,
-    cloudTextAllowed: Boolean,
-    onCloudTextAllowed: (Boolean) -> Unit,
-    assistantStatus: String,
-    assistantTranscript: String,
-    assistantAnswer: String,
-    assistantListening: Boolean,
+    cloudAllowed: Boolean,
+    onCloudAllowed: (Boolean) -> Unit,
+    status: String,
+    transcript: String,
+    answer: String,
+    listening: Boolean,
+    speaking: Boolean,
     onToggleVoice: () -> Unit,
+    onRequestMic: () -> Unit,
     onFinishOnboarding: () -> Unit,
-    onDeveloperMode: () -> Unit,
+    onDeveloper: () -> Unit,
     onAiSettings: () -> Unit,
-    onMusic: () -> Unit
+    onMusic: () -> Unit,
+    onInfo: (String) -> Unit,
+    commandsOpen: Boolean,
+    onCommandsOpen: (Boolean) -> Unit
 ) {
-    BackHandler(enabled = page != BazPage.HOME) {
-        onPage(if (page == BazPage.ONBOARDING) BazPage.HOME else BazPage.HOME)
+    BackHandler(enabled = page != BazPage.HOME || commandsOpen) {
+        if (commandsOpen) onCommandsOpen(false) else onPage(BazPage.HOME)
     }
-
-    val title = when (page) {
-        BazPage.HOME -> "БАЗ"
-        BazPage.COMMANDS -> "Что я умею"
-        BazPage.SETTINGS -> "Настройки"
-        BazPage.ONBOARDING -> "Добро пожаловать"
-    }
-
     Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (page != BazPage.ONBOARDING) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = page == BazPage.HOME,
-                        onClick = { onPage(BazPage.HOME) },
-                        icon = { Text("◉") },
-                        label = { Text("Главная") }
-                    )
-                    NavigationBarItem(
-                        selected = page == BazPage.COMMANDS,
-                        onClick = { onPage(BazPage.COMMANDS) },
-                        icon = { Text("⌘") },
-                        label = { Text("Команды") }
-                    )
-                    NavigationBarItem(
-                        selected = page == BazPage.SETTINGS,
-                        onClick = { onPage(BazPage.SETTINGS) },
-                        icon = { Text("⚙") },
-                        label = { Text("Настройки") }
-                    )
-                }
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
-            when (page) {
-                BazPage.HOME -> HomeScreen(
-                    onCommands = { onPage(BazPage.COMMANDS) }, onMusic = onMusic,
-                    status = assistantStatus, transcript = assistantTranscript,
-                    answer = assistantAnswer, listening = assistantListening,
-                    cloudTextAllowed = cloudTextAllowed, onToggleVoice = onToggleVoice
-                )
-                BazPage.COMMANDS -> CommandsScreen()
-                BazPage.SETTINGS -> SettingsScreen(
-                    style, onStyle, darkMode, onDarkMode, reduceMotion, onReduceMotion,
-                    cloudTextAllowed, onCloudTextAllowed, onDeveloperMode, onAiSettings
-                )
-                BazPage.ONBOARDING -> OnboardingScreen(onFinishOnboarding)
-            }
+            if (page == BazPage.HOME) MicDock(
+                listening = listening,
+                speaking = speaking,
+                onClick = onToggleVoice
+            )
+        }
+    ) { padding ->
+        when (page) {
+            BazPage.HOME -> HomeScreen(
+                modifier = Modifier.padding(padding),
+                status = status,
+                transcript = transcript,
+                answer = answer,
+                listening = listening,
+                speaking = speaking,
+                cloudAllowed = cloudAllowed,
+                onCommands = { onCommandsOpen(true) },
+                onSettings = { onPage(BazPage.SETTINGS) },
+                onMusic = onMusic,
+                onSuggestion = { phrase -> onInfo("Команда: " + phrase) }
+            )
+            BazPage.SETTINGS -> SettingsScreen(
+                modifier = Modifier.padding(padding),
+                style = style,
+                onStyle = onStyle,
+                darkMode = darkMode,
+                onDarkMode = onDarkMode,
+                reduceMotion = reduceMotion,
+                onReduceMotion = onReduceMotion,
+                cloudAllowed = cloudAllowed,
+                onCloudAllowed = onCloudAllowed,
+                onDeveloper = onDeveloper,
+                onAiSettings = onAiSettings,
+                onRequestMic = onRequestMic,
+                onInfo = onInfo,
+                onBack = { onPage(BazPage.HOME) }
+            )
+            BazPage.ONBOARDING -> OnboardingScreen(
+                cloudAllowed = cloudAllowed,
+                onCloudAllowed = onCloudAllowed,
+                onRequestMic = onRequestMic,
+                onFinish = onFinishOnboarding
+            )
+        }
+    }
+
+    if (commandsOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { onCommandsOpen(false) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            CommandsSheet()
         }
     }
 }
 
 @Composable
 private fun HomeScreen(
-    onCommands: () -> Unit,
-    onMusic: () -> Unit,
+    modifier: Modifier,
     status: String,
     transcript: String,
     answer: String,
     listening: Boolean,
-    cloudTextAllowed: Boolean,
-    onToggleVoice: () -> Unit
+    speaking: Boolean,
+    cloudAllowed: Boolean,
+    onCommands: () -> Unit,
+    onSettings: () -> Unit,
+    onMusic: () -> Unit,
+    onSuggestion: (String) -> Unit
 ) {
+    val modelMissing = status.contains("нет модели", true) || status.contains("не найдена", true)
+    val hasError = status.contains("ошибка", true) || status.contains("не удалось", true)
+    val orbState = when {
+        hasError -> OrbState.ERROR
+        listening -> OrbState.LISTENING
+        speaking -> OrbState.SPEAKING
+        status.contains("распозна", true) || status.contains("обрабаты", true) -> OrbState.THINKING
+        else -> OrbState.IDLE
+    }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 18.dp, bottom = 28.dp)
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill("Голосовой режим", true)
-                StatusPill(if (cloudTextAllowed) "Облачный ИИ: вкл" else "Облачный ИИ: выкл", cloudTextAllowed)
-            }
-            Spacer(Modifier.height(32.dp))
-            Box(
-                modifier = Modifier.size(208.dp).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF69B7FF), Color(0xFF496BE8), Color(0xFF9B83F5))))
-                    .clickable(onClick = onToggleVoice),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(if (listening) "СЛУШАЮ" else "БАЗ", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Column {
+                    Text("БАЗ", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp)
+                    Text("Твой голосовой помощник", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                }
+                RoundIconButton("Настройки", "sliders", onSettings)
             }
-            Spacer(Modifier.height(24.dp))
-            Text("Я БАЗ. Чем помочь?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StateChip("Распознавание готово", !modelMissing && !hasError)
+                StateChip(if (cloudAllowed) "Облачный ИИ: вкл" else "Облачный ИИ: выкл", cloudAllowed)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                when (orbState) {
+                    OrbState.IDLE -> "Я слушаю, когда ты готов"
+                    OrbState.LISTENING -> "Я тебя слушаю"
+                    OrbState.THINKING -> "Секунду, думаю…"
+                    OrbState.SPEAKING -> "Отвечаю"
+                    OrbState.ERROR -> "Что-то пошло не так"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
             Spacer(Modifier.height(8.dp))
+            BazOrb(state = orbState, modifier = Modifier.size(208.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 status,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium
+                color = if (hasError) BazRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+            if (modelMissing) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = BazCardShape,
+                    tonalElevation = 1.dp
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Модель ещё не установлена", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Установи GigaAM-v4 и Silero VAD в режиме разработчика, чтобы включить офлайн-распознавание.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(22.dp))
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(22.dp)
+                color = MaterialTheme.colorScheme.surface,
+                shape = BazCardShape,
+                shadowElevation = 2.dp
             ) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("Попробуй", fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(12.dp))
-                    Suggestion("Поставь таймер на 10 минут")
-                    Suggestion("Включи фонарик")
-                    Suggestion("Открой Telegram")
-                    TextButton(onClick = onCommands) { Text("Все команды") }
+                Column(Modifier.padding(17.dp)) {
+                    Text("ТВОЯ ФРАЗА", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Spacer(Modifier.height(7.dp))
+                    Text(transcript, fontSize = 19.sp, fontWeight = FontWeight.Medium, lineHeight = 25.sp)
+                    HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("ОТВЕТ БАЗ", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Spacer(Modifier.height(7.dp))
+                    Text(answer, fontSize = 15.sp, lineHeight = 22.sp)
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(22.dp)
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("ТВОЯ ФРАЗА", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text(transcript, modifier = Modifier.padding(top = 6.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text("ОТВЕТ БАЗ", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text(answer, modifier = Modifier.padding(top = 6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Попробуй сказать", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onCommands) { Text("Все команды") }
+            }
+            SuggestionPill("Поставь таймер на 10 минут", onSuggestion)
+            SuggestionPill("Включи фонарик", onSuggestion)
+            SuggestionPill("Открой Telegram", onSuggestion)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onMusic, modifier = Modifier.weight(1f), shape = CircleShape) {
+                    Text("Музыка")
+                }
+                OutlinedButton(onClick = onCommands, modifier = Modifier.weight(1f), shape = CircleShape) {
+                    Text("Что я умею")
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onToggleVoice) { Text(if (listening) "Остановить" else "Говорить") }
-                Button(onClick = onMusic) { Text("♫ Музыка") }
+        }
+    }
+}
+
+private enum class OrbState { IDLE, LISTENING, THINKING, SPEAKING, ERROR }
+
+@Composable
+private fun BazOrb(state: OrbState, modifier: Modifier = Modifier) {
+    val pulse by animateFloatAsState(
+        targetValue = when (state) {
+            OrbState.IDLE -> 1f
+            OrbState.LISTENING -> 1.09f
+            OrbState.THINKING -> 0.96f
+            OrbState.SPEAKING -> 1.04f
+            OrbState.ERROR -> 0.94f
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "baz-orb-scale"
+    )
+    val colors = when (state) {
+        OrbState.IDLE -> listOf(Color(0xFF83C9FF), Color(0xFF2878F0), Color(0xFFB2A2FF))
+        OrbState.LISTENING -> listOf(Color(0xFF55D8D0), Color(0xFF168DCE), Color(0xFF6D8EFF))
+        OrbState.THINKING -> listOf(Color(0xFF9B8BFF), Color(0xFF4779E8), Color(0xFF70C6FF))
+        OrbState.SPEAKING -> listOf(Color(0xFF62D7B2), Color(0xFF3188E8), Color(0xFF8A9BFF))
+        OrbState.ERROR -> listOf(Color(0xFFFF9A8D), Color(0xFFE65362), Color(0xFFB77AFF))
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors[0].copy(alpha = 0.20f), colors[1].copy(alpha = 0.02f), Color.Transparent),
+                    center = center,
+                    radius = size.minDimension * 0.52f
+                ),
+                radius = size.minDimension * 0.50f,
+                center = center
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxSize(0.78f)
+                .shadow(22.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(colors))
+                .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                .padding(10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(Color.White.copy(alpha = 0.14f), radius = size.minDimension * 0.40f, center = c)
+                drawCircle(
+                    Brush.radialGradient(listOf(Color.White.copy(alpha = 0.42f), Color.Transparent), c, size.minDimension * 0.42f),
+                    radius = size.minDimension * 0.42f,
+                    center = Offset(size.width * 0.35f, size.height * 0.28f)
+                )
+                drawArc(
+                    color = Color.White.copy(alpha = 0.34f),
+                    startAngle = 205f,
+                    sweepAngle = 115f,
+                    useCenter = false,
+                    topLeft = Offset(size.width * 0.20f, size.height * 0.20f),
+                    size = androidx.compose.ui.geometry.Size(size.width * 0.60f, size.height * 0.60f),
+                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            Text("Аудио обрабатывается локально. В облако может отправляться только текст после отдельного согласия.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Б", color = Color.White, fontSize = 78.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.SansSerif)
         }
     }
 }
 
 @Composable
-private fun StatusPill(label: String, ready: Boolean) {
-    Row(
-        modifier = Modifier.clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun MicDock(listening: Boolean, speaking: Boolean, onClick: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f), shadowElevation = 12.dp) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                Modifier.size(66.dp).shadow(10.dp, CircleShape).clip(CircleShape)
+                    .background(if (listening) Color(0xFF1E9B71) else BazBlue)
+                    .clickable(onClick = onClick),
+                contentAlignment = Alignment.Center
+            ) {
+                MicGlyph(Modifier.size(28.dp), Color.White)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (listening) "Остановить" else if (speaking) "Остановить ответ" else "Нажми и говори",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun MicGlyph(modifier: Modifier = Modifier, tint: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRoundRect(tint, Offset(w * .37f, h * .08f), androidx.compose.ui.geometry.Size(w * .26f, h * .52f), androidx.compose.ui.geometry.CornerRadius(w * .14f), style = Stroke(2.dp.toPx()))
+        drawArc(tint, 0f, 180f, false, Offset(w * .20f, h * .24f), androidx.compose.ui.geometry.Size(w * .60f, h * .55f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        drawLine(tint, Offset(w * .50f, h * .78f), Offset(w * .50f, h * .93f), 2.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * .34f, h * .93f), Offset(w * .66f, h * .93f), 2.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun StateChip(label: String, good: Boolean) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+        shape = CircleShape,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (ready) Color(0xFF34C759) else MaterialTheme.colorScheme.outline))
-        Spacer(Modifier.width(7.dp))
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (good) BazGreen else BazMuted))
+            Spacer(Modifier.width(7.dp))
+            Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
 @Composable
-private fun Suggestion(text: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("✦", color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(10.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium)
+private fun SuggestionPill(text: String, onClick: (String) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { onClick(text) },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 15.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("✦", color = BazBlue, fontSize = 16.sp)
+            Spacer(Modifier.width(11.dp))
+            Text(text, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            Text("›", color = BazMuted, fontSize = 20.sp)
+        }
     }
 }
 
 @Composable
-private fun CommandsScreen() {
+private fun RoundIconButton(label: String, glyph: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.size(46.dp).clickable(onClick = onClick),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(if (glyph == "sliders") "☷" else "•", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun CommandsSheet() {
     val groups = listOf(
         "Телефон" to listOf("Включи фонарик", "Сделай громче", "Открой настройки"),
-        "Время" to listOf("Поставь таймер на 10 минут", "Который час?"),
+        "Время и напоминания" to listOf("Поставь таймер на 10 минут", "Который час?", "Напомни мне позже"),
         "Приложения" to listOf("Открой Telegram", "Открой YouTube"),
-        "Медиа" to listOf("Включи музыку из телефона", "Следующий трек", "Пауза")
+        "Музыка" to listOf("Включи музыку", "Следующий трек", "Пауза")
     )
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)
+        Modifier.fillMaxWidth().heightIn(max = 650.dp).padding(horizontal = 22.dp),
+        contentPadding = PaddingValues(bottom = 34.dp)
     ) {
-        groups.forEach { (heading, commands) ->
+        item {
+            Text("Что я умею", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Примеры команд для голосового управления", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Spacer(Modifier.height(20.dp))
+        }
+        groups.forEach { group ->
             item {
-                Text(
-                    heading,
-                    modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 8.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+                Text(group.first, color = BazBlue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp, top = 12.dp))
+                Surface(color = MaterialTheme.colorScheme.background, shape = BazCardShape) {
                     Column(Modifier.padding(horizontal = 16.dp)) {
-                        commands.forEachIndexed { index, command ->
-                            Text(command, Modifier.fillMaxWidth().padding(vertical = 14.dp))
-                            if (index != commands.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        group.second.forEachIndexed { index, command ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(command, fontSize = 14.sp)
+                            }
+                            if (index != group.second.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
                 }
             }
-        }
-        item {
-            Text(
-                "Каталог будет расширен после подключения обработчика команд нового интерфейса.",
-                Modifier.padding(12.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall
-            )
         }
     }
 }
 
 @Composable
 private fun SettingsScreen(
+    modifier: Modifier,
     style: BazStyle,
     onStyle: (BazStyle) -> Unit,
     darkMode: Boolean,
     onDarkMode: (Boolean) -> Unit,
     reduceMotion: Boolean,
     onReduceMotion: (Boolean) -> Unit,
-    cloudTextAllowed: Boolean,
-    onCloudTextAllowed: (Boolean) -> Unit,
-    onDeveloperMode: () -> Unit,
-    onAiSettings: () -> Unit
+    cloudAllowed: Boolean,
+    onCloudAllowed: (Boolean) -> Unit,
+    onDeveloper: () -> Unit,
+    onAiSettings: () -> Unit,
+    onRequestMic: () -> Unit,
+    onInfo: (String) -> Unit,
+    onBack: () -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 28.dp)
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp)
     ) {
-        item { SettingsGroupTitle("Оформление") }
         item {
-            SettingsCard {
-                Text("Стиль интерфейса", fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onStyle(BazStyle.CLEAN) }, enabled = style != BazStyle.CLEAN) { Text("iOS-стиль") }
-                    Button(onClick = { onStyle(BazStyle.MATERIAL) }, enabled = style != BazStyle.MATERIAL) { Text("Material You") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("‹", fontSize = 32.sp, color = BazBlue, modifier = Modifier.clickable(onClick = onBack).padding(end = 14.dp))
+                Text("Настройки", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+        item { SettingsSection("ГОЛОС") }
+        item {
+            SettingsGroup {
+                SettingRow("Голос и речь", "Настройка озвучивания и темпа", "›") { onInfo("Голос") }
+                DividerLine()
+                SettingRow("Распознавание", "GigaAM-v4 · локально", "›") { onInfo("Распознавание") }
+            }
+        }
+        item { SettingsSection("ОБЛАЧНЫЙ ИИ") }
+        item {
+            SettingsGroup {
+                SettingToggleRow("Облачные ответы", "Отправляется только текст после согласия", cloudAllowed, onCloudAllowed)
+                DividerLine()
+                SettingRow("Провайдер и модель", "Gemini, Groq и другие", "›", onAiSettings)
+            }
+        }
+        item { SettingsSection("ПРИВАТНОСТЬ") }
+        item {
+            SettingsGroup {
+                SettingRow("Данные и обработка", "Аудио остаётся на устройстве", "›") { onInfo("Приватность") }
+                DividerLine()
+                SettingRow("Очистить контекст", "Удалить историю текущего диалога", "›") { onInfo("Очистить контекст") }
+            }
+        }
+        item { SettingsSection("ОФОРМЛЕНИЕ") }
+        item {
+            SettingsGroup {
+                SettingToggleRow("Тёмная тема", "Светлая или тёмная палитра", darkMode, onDarkMode)
+                DividerLine()
+                SettingToggleRow("Уменьшить анимации", "Более спокойные переходы", reduceMotion, onReduceMotion)
+                DividerLine()
+                SettingRow("Стиль", if (style == BazStyle.CLEAN) "БАЗ · минималистичный" else "Material You", "Изменить") {
+                    onStyle(if (style == BazStyle.CLEAN) BazStyle.MATERIAL else BazStyle.CLEAN)
                 }
-                Text("Авто использует Material You.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                SettingSwitch("Тёмная тема", darkMode, onDarkMode)
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                SettingSwitch("Меньше анимаций", reduceMotion, onReduceMotion)
             }
         }
-        item { SettingsGroupTitle("Приватность и облачный ИИ") }
+        item { SettingsSection("РАЗРЕШЕНИЯ") }
         item {
-            SettingsCard {
-                Text("Отправка текста в облако", fontWeight = FontWeight.SemiBold)
-                Text("По умолчанию выключено. При включении отправляется только распознанный текст, не аудио. Секретные и чувствительные фразы блокируются фильтром.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-                SettingSwitch("Разрешить облачные ответы", cloudTextAllowed, onCloudTextAllowed)
+            SettingsGroup {
+                SettingRow("Микрофон", "Нужен для голосового управления", "Разрешить", onRequestMic)
+                DividerLine()
+                SettingRow("Управление телефоном", "Системные функции Android", "›") { onInfo("Разрешения") }
             }
         }
-        item { SettingsGroupTitle("Настройки ИИ") }
+        item { SettingsSection("О ПРИЛОЖЕНИИ") }
         item {
-            SettingsCard {
-                Text("Провайдер и модель", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Настройка ключей и выбор модели остаются в старом экране настроек.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                TextButton(onClick = onAiSettings) { Text("Модель и ключи") }
+            SettingsGroup {
+                SettingRow("БАЗ", "Личный голосовой ассистент · 0.1.0", "›") { onInfo("О приложении") }
+                DividerLine()
+                SettingRow("Режим разработчика", "Модели, диагностика и инструменты", "Открыть", onDeveloper)
             }
-        }
-        item { SettingsGroupTitle("Режим разработчика") }
-        item {
-            SettingsCard {
-                Text("Старые экраны BAZ", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Открывает прежний интерфейс с тестами и диагностикой. Новый интерфейс останется в стеке.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Button(onClick = onDeveloperMode) { Text("Открыть режим разработчика") }
-            }
-        }
-        item {
-            Text(
-                "Другие разделы настроек будут добавлены на следующем этапе.",
-                Modifier.padding(12.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall
-            )
         }
     }
 }
 
 @Composable
-private fun SettingsGroupTitle(text: String) {
-    Text(
-        text,
-        Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp),
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.SemiBold
-    )
+private fun SettingsSection(title: String) {
+    Text(title, color = BazMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 5.dp, top = 20.dp, bottom = 8.dp))
 }
 
 @Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
-    Card(
+private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        color = MaterialTheme.colorScheme.surface,
+        shape = BazCardShape,
+        shadowElevation = 1.dp
     ) {
-        Column(Modifier.padding(16.dp)) { content() }
+        Column(content = content, modifier = Modifier.padding(horizontal = 15.dp))
     }
 }
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+private fun DividerLine() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.7.dp)
+}
+
+@Composable
+private fun SettingRow(title: String, subtitle: String, trailing: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label)
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(trailing, color = BazBlue, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun SettingToggleRow(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Switch(checked = checked, onCheckedChange = onChecked)
     }
 }
 
 @Composable
-private fun OnboardingScreen(onFinish: () -> Unit) {
-    var step by rememberSaveable { mutableStateOf(0) }
-    val pages = listOf(
-        "Личный помощник" to "БАЗ помогает выполнять команды и отвечать на вопросы.",
-        "Голосовое управление" to "Для распознавания речи понадобится доступ к микрофону. Запись звука на диск не ведётся.",
-        "Облачный ИИ — по желанию" to "Облачные ответы будут выключены, пока ты сам не включишь их и не дашь согласие."
+private fun OnboardingScreen(
+    cloudAllowed: Boolean,
+    onCloudAllowed: (Boolean) -> Unit,
+    onRequestMic: () -> Unit,
+    onFinish: () -> Unit
+) {
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    val titles = listOf("Привет, я БАЗ", "Давай подключим голос", "Облачный ИИ — по желанию")
+    val descriptions = listOf(
+        "Твой личный помощник. Выполняй команды и задавай вопросы обычным голосом.",
+        "Для распознавания речи нужен микрофон. Звук обрабатывается на устройстве и не сохраняется в аудиофайл.",
+        "Облачный ИИ может отвечать на вопросы. В сеть отправляется только текст и только после твоего согласия."
     )
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+        Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 34.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Text("БАЗ", fontSize = 42.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(28.dp))
-        Text(pages[step].first, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        BazOrb(OrbState.IDLE, Modifier.size(190.dp))
+        Spacer(Modifier.height(36.dp))
+        Text(titles[step], fontSize = 29.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
         Spacer(Modifier.height(12.dp))
-        Text(pages[step].second, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(30.dp))
+        Text(descriptions[step], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, lineHeight = 23.sp)
+        if (step == 1) {
+            Spacer(Modifier.height(22.dp))
+            OutlinedButton(onClick = onRequestMic, shape = CircleShape, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+                Text("Разрешить микрофон")
+            }
+        }
+        if (step == 2) {
+            Spacer(Modifier.height(20.dp))
+            Surface(color = MaterialTheme.colorScheme.surface, shape = BazCardShape) {
+                SettingToggleRow("Разрешить облачные ответы", "Можно изменить в настройках в любой момент", cloudAllowed, onCloudAllowed)
+            }
+        }
+        Spacer(Modifier.height(34.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            pages.indices.forEach { index ->
+            repeat(3) { index ->
                 Box(
-                    Modifier.size(if (index == step) 22.dp else 8.dp, 8.dp)
-                        .clip(CircleShape)
-                        .background(if (index == step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                    Modifier.width(if (index == step) 24.dp else 7.dp).height(7.dp)
+                        .clip(CircleShape).background(if (index == step) BazBlue else MaterialTheme.colorScheme.outlineVariant)
                 )
             }
         }
         Spacer(Modifier.height(28.dp))
-        Button(onClick = { if (step < pages.lastIndex) step++ else onFinish() }) {
-            Text(if (step < pages.lastIndex) "Далее" else "Начать")
+        Button(
+            onClick = { if (step < 2) step++ else onFinish() },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = CircleShape
+        ) {
+            Text(if (step == 2) "Начать работу" else "Продолжить")
         }
         if (step > 0) TextButton(onClick = { step-- }) { Text("Назад") }
-        if (step < pages.lastIndex) TextButton(onClick = onFinish) { Text("Пропустить") }
     }
+}
+
+private fun settingDescription(title: String): String = when (title) {
+    "Голос" -> "БАЗ использует системный движок озвучивания Android. Дополнительные параметры голоса можно настроить в системных настройках."
+    "Распознавание" -> "Распознавание выполняется локальной моделью GigaAM-v4. Для работы модели её файлы должны быть установлены в режиме разработчика."
+    "Приватность" -> "Аудио не записывается в файлы и не отправляется в облако. Облачный запрос может содержать только распознанный текст после явного согласия."
+    "Разрешения" -> "БАЗ запрашивает доступ к микрофону только для голосового управления. Другие системные действия могут потребовать отдельного разрешения Android."
+    "О приложении" -> "БАЗ — личный голосовой ассистент на русском языке. Версия 0.1.0."
+    "Очистить контекст" -> "Очистка контекста доступна в голосовом диалоге. Это действие пока не подключено в этом разделе."
+    else -> title
 }
