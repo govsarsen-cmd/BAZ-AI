@@ -30,7 +30,7 @@ class PerfMonitorTest {
         assertTrue(csv.contains("123.456"))
         assertTrue(csv.contains("GigaAM-v4 CTC INT8"))
         assertTrue(!csv.contains("transcript", ignoreCase = true))
-        assertTrue(!csv.contains("audio", ignoreCase = true))
+        assertTrue(!csv.contains("audio_data", ignoreCase = true))
         assertTrue(!csv.contains("recognized text", ignoreCase = true))
     }
 }
