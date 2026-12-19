@@ -49,6 +49,7 @@ import android.view.View
  * Audio is processed in RAM only; optional cloud requests receive recognized text, never audio.
  */
 class VoiceLoopActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val FEATURE_DIM = 64
@@ -88,6 +89,7 @@ class VoiceLoopActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BazAppearance.applySystemBars(this)
         commandEngine = LocalCommandEngine(this)
         speechOutput = AndroidSpeechOutput(this)
         aiCredentialStore = AiCredentialStore(this)
@@ -101,22 +103,22 @@ class VoiceLoopActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(palette.background)
         }
-        root.addView(makeText("BAZ · STAGE 6", 13f, 0xFF3769B4.toInt(), true))
-        root.addView(makeText("Кнопочный Voice Loop", 26f, 0xFF142238.toInt(), true, 6))
+        root.addView(makeText("BAZ · STAGE 6", 13f, palette.accent, true))
+        root.addView(makeText("Кнопочный Voice Loop", 26f, palette.primary, true, 6))
         root.addView(makeText(
             "Нажми кнопку, произнеси команду и замолчи. Сначала BAZ проверит локальные команды; " +
                 "только если команда не распознана, после отдельного согласия может отправить в выбранный облачный ИИ " +
                 "распознанный текст и ограниченную историю. Аудио остаётся в RAM.",
-            14f, 0xFF485970.toInt(), false, 10
+            14f, palette.muted, false, 10
         ))
 
-        filesText = makeText("Проверка моделей…", 13f, 0xFF263B59.toInt(), false, 14)
+        filesText = makeText("Проверка моделей…", 13f, palette.primary, false, 14)
         root.addView(filesText)
         vadButton = makeButton("ВЫБРАТЬ silero_vad.int8.onnx") { chooseVadFile() }
         root.addView(vadButton, topParams(12))
-        statusText = makeText("Готов к настройке.", 14f, 0xFF8A5A10.toInt(), true, 16)
+        statusText = makeText("Готов к настройке.", 14f, palette.accent, true, 16)
         root.addView(statusText)
         listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
         root.addView(listenButton, topParams(12))
@@ -136,11 +138,11 @@ class VoiceLoopActivity : Activity() {
         }
         root.addView(cancelAiButton, topParams(8))
 
-        root.addView(makeText("РАСПОЗНАННЫЙ ТЕКСТ", 12f, 0xFF60728B.toInt(), true, 20))
-        transcriptText = makeText("Здесь появится текст твоей команды.", 18f, 0xFF142238.toInt(), true, 6)
+        root.addView(makeText("РАСПОЗНАННЫЙ ТЕКСТ", 12f, palette.accent, true, 20))
+        transcriptText = makeText("Здесь появится текст твоей команды.", 18f, palette.primary, true, 6)
         root.addView(transcriptText)
-        root.addView(makeText("ЛОКАЛЬНОЕ ПОНИМАНИЕ BAZ", 12f, 0xFF60728B.toInt(), true, 20))
-        interpretationText = makeText("Пока команды не выполняются. Здесь будет показано, что именно понял BAZ.", 15f, 0xFF263B59.toInt(), false, 6)
+        root.addView(makeText("ЛОКАЛЬНОЕ ПОНИМАНИЕ BAZ", 12f, palette.accent, true, 20))
+        interpretationText = makeText("Пока команды не выполняются. Здесь будет показано, что именно понял BAZ.", 15f, palette.primary, false, 6)
         root.addView(interpretationText)
         root.addView(makeButton("ОЧИСТИТЬ РЕЗУЛЬТАТ") {
             transcriptText.text = "Здесь появится текст твоей команды."
@@ -150,7 +152,7 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeText(
             "Параметры: 16 кГц · mono · Silero VAD INT8 · тишина 450 мс · GigaAM-v4 CTC E2E INT8 · " +
                 "CPU 3 потока. Аудио хранится только в RAM. Для выхода из прослушивания нажми кнопку ещё раз.",
-            12f, 0xFF6D7B8E.toInt(), false, 18
+            12f, palette.muted, false, 18
         ))
         setContentView(ScrollView(this).apply { addView(root) })
     }
