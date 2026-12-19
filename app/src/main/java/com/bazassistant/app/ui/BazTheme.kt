@@ -22,8 +22,8 @@ import androidx.compose.ui.unit.sp
 private val InterFont = FontFamily(Font(R.font.inter_variable))
 
 private val CleanLight = lightColorScheme(
-    primary = Color(0xFF0A84FF),
-    onPrimary = Color(0xFF001D35),
+    primary = Color(0xFF0068CC),
+    onPrimary = Color.White,
     secondary = Color(0xFF526477),
     background = Color(0xFFF2F2F7),
     onBackground = Color(0xFF17171A),
