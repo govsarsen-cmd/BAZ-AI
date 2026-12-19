@@ -43,7 +43,6 @@ object PerfMonitor {
 
     fun begin(route: String = "local") = synchronized(lock) {
         active = Trace(route = route, startedAtNanos = SystemClock.elapsedRealtimeNanos())
-        active?.marks?.put("speech_end", active!!.startedAtNanos)
     }
 
     fun setRoute(route: String) = synchronized(lock) {
