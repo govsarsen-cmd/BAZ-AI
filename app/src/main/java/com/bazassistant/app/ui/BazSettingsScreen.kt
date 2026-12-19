@@ -63,6 +63,8 @@ fun BazSettingsScreen(
             selectedEngine = speech.selectedEngine()
             rate = speech.speechRate()
         }
+        ttsReady = speech.isReady()
+        engines = speech.availableEngines()
         onDispose {
             speech.onReadyChanged = null
             speech.shutdown()
@@ -91,12 +93,12 @@ fun BazSettingsScreen(
                 DropdownMenu(expanded = engineMenu, onDismissRequest = { engineMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("Авто · RuVoice → RHVoice → системный") },
-                        onClick = { selectedEngine = null; speech.selectEngine(null); engineMenu = false }
+                        onClick = { selectedEngine = null; ttsReady = false; speech.selectEngine(null); engineMenu = false }
                     )
                     engines.forEach { (name, label) ->
                         DropdownMenuItem(
                             text = { Text(label) },
-                            onClick = { selectedEngine = name; speech.selectEngine(name); engineMenu = false }
+                            onClick = { selectedEngine = name; ttsReady = false; speech.selectEngine(name); engineMenu = false }
                         )
                     }
                 }
