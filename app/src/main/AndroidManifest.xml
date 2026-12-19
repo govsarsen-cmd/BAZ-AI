@@ -102,6 +102,10 @@
             android:name=".ai.AiSettingsActivity"
             android:exported="false"
             android:label="BAZ AI · Провайдеры ИИ" />
+        <activity
+            android:name=".ai.GeminiLiveActivity"
+            android:exported="false"
+            android:label="BAZ · Gemini Live" />
 
         <service
             android:name=".music.MusicPlaybackService"
