@@ -37,6 +37,11 @@
         android:theme="@style/AppTheme">
 
         <activity
+        <activity
+            android:name=".DeveloperActivity"
+            android:exported="false"
+            android:label="BAZ · Режим разработчика" />
+
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
