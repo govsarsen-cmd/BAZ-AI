@@ -74,6 +74,7 @@ class GigaAmTestActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
+            setBackgroundColor(palette.background)
         }
 
         root.addView(makeText("BAZ · STAGE 2", 13f, palette.accent, true))
@@ -468,6 +469,11 @@ class GigaAmTestActivity : Activity() {
         textSize = 13f
         setOnClickListener { onClick() }
         minHeight = dp(50)
+        setTextColor(android.graphics.Color.BLACK)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(palette.accent)
+            cornerRadius = dp(14).toFloat()
+        }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
