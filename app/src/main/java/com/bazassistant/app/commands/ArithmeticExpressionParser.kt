@@ -1,29 +1,36 @@
 package com.bazassistant.app.commands
 
+import java.math.BigDecimal
+import java.util.Locale
+
 /**
- * Small arithmetic parser for offline voice commands.
- * Supports decimal numbers, parentheses and +, -, *, /, %.
- * It never evaluates source code or uses a scripting engine.
+ * Safe offline arithmetic parser for voice commands.
+ * Supports Russian number words, decimals, parentheses and +, -, *, /, %.
+ * It does not evaluate source code or use a scripting engine.
  */
 class ArithmeticExpressionParser {
     fun evaluate(raw: String): Double? {
-        val normalized = raw.lowercase()
+        val expression = raw.lowercase(Locale.ROOT)
             .replace(Regex("\\s+плюс\\s+"), "+")
             .replace(Regex("\\s+минус\\s+"), "-")
             .replace(Regex("\\s+(?:умножить|умножь)\\s+на\\s+"), "*")
             .replace(Regex("\\s+(?:разделить|поделить)\\s+на\\s+"), "/")
-            .replace(Regex("\\s+"), "")
             .replace(',', '.')
-        if (normalized.isBlank()) return null
+            .trim()
+        if (expression.isBlank()) return null
 
         val tokens = mutableListOf<String>()
-        var index = 0
-        val tokenPattern = Regex("""(?:\d+(?:\.\d*)?|[()+\-*/%])""")
-        while (index < normalized.length) {
-            val match = tokenPattern.find(normalized, index) ?: return null
-            if (match.range.first != index) return null
-            tokens += match.value
-            index = match.range.last + 1
+        val parts = Regex("""[()+*/%-]|[^()+*/%-]+""").findAll(expression)
+        for (part in parts) {
+            val value = part.value.trim()
+            if (value.isBlank()) continue
+            if (value in setOf("(", ")", "+", "-", "*", "/", "%")) {
+                tokens += value
+            } else {
+                val number = NumberParser().parseNumber(value) ?: return null
+                if (!number.isFinite()) return null
+                tokens += BigDecimal.valueOf(number).stripTrailingZeros().toPlainString()
+            }
         }
         if (tokens.isEmpty()) return null
 
