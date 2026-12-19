@@ -33,6 +33,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -482,7 +486,11 @@ private fun MicDock(listening: Boolean, speaking: Boolean, onClick: () -> Unit) 
             Box(
                 Modifier.size(68.dp).shadow(12.dp, CircleShape).clip(CircleShape)
                     .background(if (listening) Color(0xFF1E9B71) else BazAccent)
-                    .clickable(onClick = onClick),
+                    .clickable(onClick = onClick)
+                    .semantics {
+                        contentDescription = if (listening) "Остановить запись" else if (speaking) "Остановить ответ" else "Начать голосовой ввод"
+                        role = Role.Button
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 MicGlyph(Modifier.size(28.dp), Color.White)
@@ -551,7 +559,9 @@ private fun SuggestionPill(text: String, onClick: (String) -> Unit) {
 @Composable
 private fun RoundIconButton(label: String, glyph: String, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.size(48.dp).clickable(onClick = onClick),
+        modifier = Modifier.size(48.dp)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = label; role = Role.Button },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
