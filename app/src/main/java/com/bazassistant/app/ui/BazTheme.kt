@@ -12,10 +12,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import com.bazassistant.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private val InterFont = FontFamily(Font(R.font.inter_variable))
 
 private val CleanLight = lightColorScheme(
     primary = Color(0xFF0A84FF),
@@ -73,7 +77,7 @@ fun BazTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val useDark = if (darkMode) true else isSystemInDarkTheme()
+    val useDark = darkMode
     val colors = when (style) {
         BazStyle.CLEAN -> if (useDark) CleanDark else CleanLight
         BazStyle.MATERIAL -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -83,7 +87,7 @@ fun BazTheme(
         }
     }
     val type = Typography(
-        headlineLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp),
+        headlineLarge = androidx.compose.ui.text.TextStyle(fontFamily = InterFont, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp),
         headlineMedium = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 35.sp),
         titleLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp),
         bodyLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 23.sp),
