@@ -8,7 +8,7 @@
         </intent>
         <package android:name="org.telegram.messenger" />
         <package android:name="com.soundcloud.android" />
-        <package name="com.google.android.youtube" />
+        <package android:name="com.google.android.youtube" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
