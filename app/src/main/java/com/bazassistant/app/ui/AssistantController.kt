@@ -445,6 +445,9 @@ class AssistantController(
         transition(AssistantUiEvent.LocalCommandStarted)
         emitState("Выполняю локальную команду…")
         val outcome = commandEngine.execute(userText)
+        val savedSpeechRate = appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
+            .getFloat("speech_rate", 1.0f).coerceIn(0.5f, 2.5f)
+        speechOutput.setSpeechRate(savedSpeechRate)
         mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
         if (outcome.handled) {
             deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
