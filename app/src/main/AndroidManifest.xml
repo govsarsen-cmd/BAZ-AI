@@ -15,6 +15,7 @@
     </queries>
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
@@ -52,6 +53,11 @@
         <meta-data
             android:name="android.app.shortcuts"
             android:resource="@xml/baz_shortcuts" />
+
+        <activity
+            android:name=".commands.BluetoothStatusActivity"
+            android:exported="false"
+            android:label="BAZ · Bluetooth" />
 
         <activity
             android:name=".music.MusicActivity"
