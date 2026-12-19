@@ -36,8 +36,13 @@ object BazAppearance {
     fun palette(context: android.content.Context): BazPalette {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
         val theme = prefs.getString(KEY_THEME, "emerald") ?: "emerald"
+        return paletteForTheme(context, theme)
+    }
+
+    fun paletteForTheme(context: android.content.Context, theme: String): BazPalette {
         val base = themes[theme] ?: themes.getValue("emerald")
-        val customAccent = prefs.getInt(KEY_ACCENT, 0)
+        val customAccent = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getInt(KEY_ACCENT, 0)
         return if (customAccent != 0) base.copy(accent = customAccent) else base
     }
 
