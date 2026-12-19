@@ -107,8 +107,14 @@ class AndroidSpeechOutput(context: Context) {
                 val active = candidate ?: return@OnInitListener
                 if (engine !== active) return@OnInitListener
                 if (status != TextToSpeech.SUCCESS) {
-                    if (engineName != null) switchToSystemFallback(active)
-                    else engineLabel = "TTS недоступен"
+                    if (engineName != null) {
+                        switchToSystemFallback(active)
+                    } else {
+                        val defaultInfo = active.engines.firstOrNull { it.name == active.defaultEngine }
+                        autoFallbackToRhVoice = defaultInfo != null &&
+                            (defaultInfo.name.contains("ruvoice", true) || defaultInfo.label.contains("ruvoice", true))
+                        if (autoFallbackToRhVoice) switchToSystemFallback(active) else engineLabel = "TTS недоступен"
+                    }
                     return@OnInitListener
                 }
                 if (engineName == null && !rhVoiceChecked) {
