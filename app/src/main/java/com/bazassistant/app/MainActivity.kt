@@ -2,58 +2,99 @@ package com.bazassistant.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.style.BackgroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.view.animation.LinearInterpolator
+import android.animation.ValueAnimator
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
+import android.text.InputType
+import android.graphics.Rect
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import com.bazassistant.app.ai.AiChatMessage
+import com.bazassistant.app.ai.AiCredentialStore
+import com.bazassistant.app.ai.AiPrivacy
+import com.bazassistant.app.ai.AiProviderClient
+import com.bazassistant.app.ai.AiProviderSettings
+import com.bazassistant.app.ai.AiProviderStreamListener
 import com.bazassistant.app.ai.AiSettingsActivity
+import com.bazassistant.app.ai.OpenRouterQuota
+import com.bazassistant.app.commands.LocalCommandEngine
+import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
+import okhttp3.Call
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
- * BAZ consumer shell. Keeps the existing voice/command engines in their own activities
- * and provides persistent navigation, appearance preferences and a separate developer entry.
+ * BAZ consumer interface. Core ASR/VAD, local command handlers and provider code remain separate.
+ * The chat reuses the established privacy gate, encrypted credential store and streaming client.
  */
 class MainActivity : Activity() {
-    private data class Palette(
-        val background: Int,
-        val surface: Int,
-        val raised: Int,
-        val accent: Int,
-        val primary: Int,
-        val muted: Int,
-        val nav: Int
-    )
 
-    private val palettes = mapOf(
-        "emerald" to Palette(Color.rgb(8, 12, 10), Color.rgb(18, 25, 21), Color.rgb(24, 34, 28), Color.rgb(72, 166, 119), Color.rgb(239, 245, 241), Color.rgb(151, 167, 157), Color.rgb(12, 17, 14)),
-        "graphite" to Palette(Color.rgb(12, 13, 16), Color.rgb(25, 27, 32), Color.rgb(35, 38, 44), Color.rgb(155, 166, 181), Color.rgb(244, 246, 249), Color.rgb(160, 166, 176), Color.rgb(18, 20, 24)),
-        "midnight" to Palette(Color.rgb(7, 10, 22), Color.rgb(16, 22, 39), Color.rgb(24, 32, 54), Color.rgb(112, 145, 224), Color.rgb(239, 243, 255), Color.rgb(153, 165, 194), Color.rgb(11, 15, 29)),
-        "light" to Palette(Color.rgb(244, 247, 245), Color.WHITE, Color.rgb(230, 237, 232), Color.rgb(36, 125, 82), Color.rgb(25, 36, 29), Color.rgb(92, 108, 97), Color.rgb(235, 241, 237))
-    )
-
-    private val themeNames = mapOf(
-        "emerald" to "Изумрудная",
-        "graphite" to "Графит",
-        "midnight" to "Полночь",
-        "light" to "Светлая"
-    )
-
-    private lateinit var palette: Palette
+    private lateinit var palette: BazPalette
+    private lateinit var rootFrame: FrameLayout
     private lateinit var contentHost: LinearLayout
-    private lateinit var navButtons: List<Button>
+    private lateinit var wallpaperView: ImageView
+    private lateinit var navItems: List<LinearLayout>
+    private lateinit var speechOutput: AndroidSpeechOutput
+    private lateinit var aiProviderClient: AiProviderClient
+    private lateinit var credentialStore: AiCredentialStore
+    private lateinit var commandEngine: LocalCommandEngine
+
+    private val conversations = mutableListOf<BazChatConversation>()
+    private var activeChatId: String? = null
     private var selectedTab = TAB_HOME
+    private var activeCall: Call? = null
+    private var activeStreamConversationId: String? = null
+    private val streamingAnswer = StringBuilder()
+    private var streamingBubble: TextView? = null
+    private var chatInput: EditText? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        selectedTab = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_TAB, TAB_HOME).coerceIn(TAB_HOME, TAB_SETTINGS)
+        speechOutput = AndroidSpeechOutput(this)
+        aiProviderClient = AiProviderClient(this)
+        credentialStore = AiCredentialStore(this)
+        commandEngine = LocalCommandEngine(this)
+
+        conversations.addAll(BazChatStore.load(this))
+        activeChatId = BazChatStore.activeId(this)
+            ?.takeIf { id -> conversations.any { it.id == id } }
+        selectedTab = getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE)
+            .getInt(KEY_TAB, TAB_HOME).coerceIn(TAB_HOME, TAB_SETTINGS)
+
         applyPalette()
         buildShell()
         showTab(selectedTab)
@@ -62,159 +103,1052 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         applyPalette()
-        if (::contentHost.isInitialized) showTab(selectedTab)
+        if (::contentHost.isInitialized) {
+            buildWallpaper()
+            showTab(selectedTab)
+        }
+    }
+
+    override fun onDestroy() {
+        activeCall?.cancel()
+        activeCall = null
+        aiProviderClient.shutdown()
+        speechOutput.shutdown()
+        super.onDestroy()
     }
 
     private fun applyPalette() {
-        val key = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_THEME, "emerald") ?: "emerald"
-        palette = palettes[key] ?: palettes.getValue("emerald")
-        window.statusBarColor = palette.background
-        window.navigationBarColor = palette.background
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = if (key == "light") View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        palette = BazAppearance.palette(this)
+        BazAppearance.applySystemBars(this)
     }
 
     private fun buildShell() {
-        val root = LinearLayout(this).apply {
+        rootFrame = FrameLayout(this)
+        wallpaperView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0.16f
+            visibility = View.GONE
+        }
+        rootFrame.addView(
+            wallpaperView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
+        val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.background)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         contentHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            setBackgroundColor(Color.TRANSPARENT)
         }
-        root.addView(contentHost)
-        val nav = LinearLayout(this).apply {
+        shell.addView(contentHost)
+
+        val navigation = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(7), dp(10), dp(9))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             setBackgroundColor(palette.nav)
         }
-        navButtons = listOf(
-            navButton("Главная", TAB_HOME),
-            navButton("Команды", TAB_COMMANDS),
-            navButton("Настройки", TAB_SETTINGS)
+        navItems = listOf(
+            navigationItem("⌂", "Главная", TAB_HOME),
+            navigationItem("◷", "Чаты", TAB_CHATS),
+            navigationItem("⚙", "Настройки", TAB_SETTINGS)
         )
-        navButtons.forEach { nav.addView(it, weightedParams()) }
-        root.addView(nav)
-        setContentView(root)
+        navItems.forEach { navigation.addView(it, LinearLayout.LayoutParams(0, dp(58), 1f)) }
+        shell.addView(navigation)
+
+        rootFrame.addView(
+            shell,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        setContentView(rootFrame)
+        buildWallpaper()
         updateNavigation()
+    }
+
+    private fun buildWallpaper() {
+        val raw = getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE)
+            .getString(BazAppearance.KEY_WALLPAPER, null)
+        if (raw.isNullOrBlank()) {
+            wallpaperView.setImageDrawable(null)
+            wallpaperView.visibility = View.GONE
+            return
+        }
+        try {
+            wallpaperView.setImageURI(Uri.parse(raw))
+            wallpaperView.visibility = View.VISIBLE
+        } catch (_: Exception) {
+            wallpaperView.visibility = View.GONE
+        }
+    }
+
+    private fun navigationItem(icon: String, title: String, tab: Int): LinearLayout {
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(5), dp(4), dp(4))
+            setOnClickListener { showTab(tab) }
+        }
+        val iconView = TextView(this).apply {
+            text = icon
+            textSize = 21f
+            gravity = Gravity.CENTER
+        }
+        val titleView = TextView(this).apply {
+            text = title
+            textSize = 11f
+            gravity = Gravity.CENTER
+        }
+        item.addView(iconView)
+        item.addView(titleView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(1) })
+        item.tag = "nav-" + tab
+        return item
+    }
+
+    private fun updateNavigation() {
+        if (!::navItems.isInitialized) return
+        navItems.forEachIndexed { index, item ->
+            val selected = index == selectedTab
+            item.background = rounded(
+                if (selected) BazAppearance.blend(palette.nav, palette.accent, 0.16f) else Color.TRANSPARENT,
+                14
+            )
+            val icon = item.getChildAt(0) as TextView
+            val label = item.getChildAt(1) as TextView
+            icon.setTextColor(if (selected) palette.accent else palette.muted)
+            label.setTextColor(if (selected) palette.primary else palette.muted)
+        }
     }
 
     private fun showTab(tab: Int) {
         selectedTab = tab.coerceIn(TAB_HOME, TAB_SETTINGS)
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_TAB, selectedTab).apply()
+        getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+            .putInt(KEY_TAB, selectedTab).apply()
         updateNavigation()
         when (selectedTab) {
             TAB_HOME -> showHome()
-            TAB_COMMANDS -> showCommands()
+            TAB_CHATS -> {
+                val conversation = findConversation(activeChatId)
+                if (conversation == null) {
+                    activeChatId = null
+                    showChatList()
+                } else {
+                    showConversation(conversation)
+                }
+            }
             else -> showSettings()
         }
     }
 
-    private fun updateNavigation() {
-        if (!::navButtons.isInitialized) return
-        navButtons.forEachIndexed { index, button ->
-            val selected = index == selectedTab
-            button.setTextColor(if (selected) palette.accent else palette.muted)
-            button.background = rounded(if (selected) palette.raised else Color.TRANSPARENT, 12)
-        }
-    }
+    // -------------------------------------------------------------------------
+    // Home
+    // -------------------------------------------------------------------------
 
     private fun showHome() {
         contentHost.removeAllViews()
         val page = page()
-        page.addView(label("BAZ", 31f, palette.primary, true))
-        page.addView(label("Твой голосовой помощник", 15f, palette.muted, false, 3))
-        val hero = card().apply { gravity = Gravity.CENTER }
-        hero.addView(label("ГОТОВ К РАБОТЕ", 11f, palette.accent, true))
-        hero.addView(label("Чем могу помочь?", 23f, palette.primary, true, 12))
-        hero.addView(label("Запускай голосовой режим или управляй своими командами.", 14f, palette.muted, false, 8).apply { gravity = Gravity.CENTER })
-        hero.addView(actionButton("Начать разговор", palette.accent, true) { open(VoiceLoopActivity::class.java) }, params(22))
-        page.addView(hero, params(28))
-        page.addView(label("БЫСТРЫЙ ДОСТУП", 11f, palette.muted, true, 26))
-        page.addView(actionButton("Мои голосовые команды", palette.raised) { showTab(TAB_COMMANDS) }, params(10))
-        page.addView(actionButton("Управление телефоном", palette.raised) { open(SystemControlCenterActivity::class.java) }, params(9))
-        page.addView(actionButton("Настройки искусственного интеллекта", palette.raised) { open(AiSettingsActivity::class.java) }, params(9))
-        page.addView(label("Локальные команды доступны без интернета. Облачные ответы требуют подключения и настроенного провайдера.", 12f, palette.muted, false, 20))
-        contentHost.addView(ScrollView(this).apply { isFillViewport = true; addView(page) })
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("BAZ", 29f, palette.primary, true))
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusRow.addView(label("●", 9f, palette.accent, true))
+        statusRow.addView(label("  Готов к работе", 13f, palette.muted, false))
+        brand.addView(statusRow, topParams(2))
+        top.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val settingsButton = iconButton("⚙") { showTab(TAB_SETTINGS) }
+        top.addView(settingsButton, LinearLayout.LayoutParams(dp(46), dp(46)))
+        page.addView(top)
+
+        page.addView(label("Твой персональный голосовой помощник", 14f, palette.muted, false, 4))
+        page.addView(space(12))
+
+        val orb = VoiceOrbView(this).apply {
+            setOnClickListener { open(VoiceLoopActivity::class.java) }
+            contentDescription = "Начать голосовое общение с BAZ"
+        }
+        page.addView(orb, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(250)
+        ).apply { topMargin = dp(5) })
+
+        page.addView(label("Всегда на связи по твоему запросу", 20f, palette.primary, true, 2).apply {
+            gravity = Gravity.CENTER
+        })
+        page.addView(label(
+            "Нажми на круг, чтобы открыть голосовой режим. Микрофон не работает в фоновом режиме без отдельного запуска.",
+            13f, palette.muted, false, 7
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+        })
+
+        page.addView(actionButton("Начать голосовой разговор", palette.accent, true) {
+            open(VoiceLoopActivity::class.java)
+        }, topParams(22))
+
+        page.addView(label("ИЛИ НАПИШИ СООБЩЕНИЕ", 10f, palette.muted, true, 25))
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(palette.surface, 18)
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+        }
+        val homeInput = EditText(this).apply {
+            hint = "Спроси что-нибудь у BAZ…"
+            setTextColor(palette.primary)
+            setHintTextColor(palette.muted)
+            textSize = 15f
+            maxLines = 2
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(11), dp(8), dp(6), dp(8))
+        }
+        homeInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                val text = homeInput.text.toString()
+                homeInput.text.clear()
+                openChatWithText(text)
+                true
+            } else false
+        }
+        inputRow.addView(homeInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        inputRow.addView(iconButton("↑") {
+            val text = homeInput.text.toString()
+            homeInput.text.clear()
+            openChatWithText(text)
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        page.addView(inputRow, topParams(9))
+
+        val latest = conversations.maxByOrNull { it.updatedAt }
+        if (latest != null) {
+            page.addView(textAction(
+                "Продолжить: " + latest.title,
+                palette.muted
+            ) { setActiveConversation(latest.id) }, topParams(10))
+        } else {
+            page.addView(textAction("Открыть чаты", palette.muted) {
+                activeChatId = null
+                showTab(TAB_CHATS)
+            }, topParams(10))
+        }
+
+        page.addView(divider(22))
+        val shortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        shortcuts.addView(compactAction("Мои команды") {
+            open(CustomCommandsActivity::class.java)
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        shortcuts.addView(spaceHorizontal(8))
+        shortcuts.addView(compactAction("Управление телефоном") {
+            open(SystemControlCenterActivity::class.java)
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        page.addView(shortcuts, topParams(6))
+
+        contentHost.addView(ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(page)
+            setBackgroundColor(Color.TRANSPARENT)
+        })
     }
 
-    private fun showCommands() {
+    private inner class VoiceOrbView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var phase = 0f
+        private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2800L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (!animator.isStarted) animator.start()
+        }
+
+        override fun onDetachedFromWindow() {
+            animator.cancel()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = min(width, height) * 0.34f
+            val strength = BazAppearance.glow(context)
+            val wave = (sin(phase * Math.PI * 2.0).toFloat() + 1f) / 2f
+
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(
+                cx, cy, radius * 1.65f,
+                intArrayOf(
+                    Color.argb((strength * 70f).toInt(), Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent)),
+                    Color.argb((strength * 24f).toInt(), Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent)),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, cy, radius * 1.65f, paint)
+            paint.shader = null
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1).toFloat()
+            paint.color = Color.argb(45, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
+            canvas.drawCircle(cx, cy, radius * (1.25f + wave * 0.06f), paint)
+            paint.color = Color.argb(75, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
+            canvas.drawCircle(cx, cy, radius * (1.10f + wave * 0.025f), paint)
+
+            paint.style = Paint.Style.FILL
+            paint.color = palette.surface
+            canvas.drawCircle(cx, cy, radius, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.5f).toFloat()
+            paint.color = Color.argb(185, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent))
+            canvas.drawCircle(cx, cy, radius, paint)
+
+            paint.style = Paint.Style.FILL
+            paint.color = palette.accent
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            paint.textSize = radius * 0.65f
+            canvas.drawText("B", cx, cy + radius * 0.22f, paint)
+
+            paint.textSize = dp(9).toFloat()
+            paint.color = palette.muted
+            canvas.drawText("BAZ", cx, cy + radius * 0.59f, paint)
+        }
+    }
+
+    private fun openChatWithText(text: String) {
+        if (text.isBlank()) {
+            activeChatId = conversations.maxByOrNull { it.updatedAt }?.id
+            showTab(TAB_CHATS)
+            return
+        }
+        val conversation = conversations.maxByOrNull { it.updatedAt } ?: createConversation()
+        activeChatId = conversation.id
+        showTab(TAB_CHATS)
+        sendChatMessage(text)
+    }
+
+    // -------------------------------------------------------------------------
+    // Chats and conversation history
+    // -------------------------------------------------------------------------
+
+    private fun showChatList() {
         contentHost.removeAllViews()
         val page = page()
-        page.addView(label("Команды", 28f, palette.primary, true))
-        page.addView(label("Твои голосовые сценарии", 14f, palette.muted, false, 5))
-        val commandCard = card()
-        commandCard.addView(label("ЛОКАЛЬНЫЕ КОМАНДЫ", 11f, palette.accent, true))
-        commandCard.addView(label("Создавай собственные фразы и связывай их с разрешёнными действиями телефона. Выполнение локальных команд не требует облачного ИИ.", 14f, palette.muted, false, 9))
-        commandCard.addView(actionButton("Открыть редактор команд", palette.raised) { open(CustomCommandsActivity::class.java) }, params(16))
-        page.addView(commandCard, params(20))
-        val controlCard = card()
-        controlCard.addView(label("УПРАВЛЕНИЕ УСТРОЙСТВОМ", 11f, palette.accent, true))
-        controlCard.addView(label("Отдельный центр системных настроек и быстрых переходов Android.", 14f, palette.muted, false, 9))
-        controlCard.addView(actionButton("Открыть центр управления", palette.raised) { open(SystemControlCenterActivity::class.java) }, params(16))
-        page.addView(controlCard, params(12))
-        contentHost.addView(ScrollView(this).apply { isFillViewport = true; addView(page) })
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heading.addView(label("Чаты", 28f, palette.primary, true))
+        heading.addView(label("История разговоров с BAZ", 13f, palette.muted, false, 3))
+        header.addView(heading, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(iconButton("+") { startNewConversation() }, LinearLayout.LayoutParams(dp(46), dp(46)))
+        page.addView(header)
+        page.addView(space(14))
+
+        if (conversations.isEmpty()) {
+            val empty = card()
+            empty.addView(label("Пока нет диалогов", 19f, palette.primary, true))
+            empty.addView(label(
+                "Начни новый разговор текстом или перейди в голосовой режим. История будет храниться локально на этом устройстве.",
+                14f, palette.muted, false, 8
+            ))
+            empty.addView(actionButton("Новый диалог", palette.accent, true) {
+                startNewConversation()
+            }, topParams(18))
+            page.addView(empty)
+        } else {
+            conversations.sortedByDescending { it.updatedAt }.forEach { conversation ->
+                val item = card()
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                info.addView(label(conversation.title, 16f, palette.primary, true))
+                val last = conversation.messages.lastOrNull()?.content.orEmpty()
+                info.addView(label(last.take(86), 12f, palette.muted, false, 5))
+                info.addView(label(formatTime(conversation.updatedAt), 10f, palette.muted, false, 5))
+                row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(label("›", 27f, palette.muted, false))
+                item.addView(row)
+                item.setOnClickListener { setActiveConversation(conversation.id) }
+                page.addView(item, topParams(10))
+            }
+        }
+
+        contentHost.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(page)
+            setBackgroundColor(Color.TRANSPARENT)
+        })
     }
+
+    private fun showConversation(conversation: BazChatConversation) {
+        contentHost.removeAllViews()
+        streamingBubble = null
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(10))
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(iconButton("‹") {
+            activeChatId = null
+            persistConversations()
+            showChatList()
+        }, LinearLayout.LayoutParams(dp(42), dp(44)))
+        val titleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleBox.addView(label(conversation.title, 17f, palette.primary, true))
+        titleBox.addView(label("Личный диалог · хранится на устройстве", 10f, palette.muted, false, 1))
+        header.addView(titleBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(iconButton("+") { startNewConversation() }, LinearLayout.LayoutParams(dp(42), dp(44)))
+        root.addView(header)
+        root.addView(divider(9))
+
+        val messageColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(10), dp(2), dp(14))
+        }
+        if (conversation.messages.isEmpty()) {
+            messageColumn.addView(label("Привет! Я BAZ.", 21f, palette.primary, true, 18))
+            messageColumn.addView(label(
+                "Можешь задать вопрос, попросить объяснение или выполнить поддерживаемую локальную команду.",
+                14f, palette.muted, false, 8
+            ))
+            val suggestions = listOf("Что ты умеешь?", "Сколько сейчас времени?", "Объясни, как работает ИИ")
+            suggestions.forEach { suggestion ->
+                messageColumn.addView(textAction("›  " + suggestion, palette.accent) {
+                    sendChatMessage(suggestion)
+                }, topParams(9))
+            }
+        } else {
+            conversation.messages.forEachIndexed { index, message ->
+                messageColumn.addView(messageBubble(conversation, message, index))
+            }
+        }
+
+        if (activeStreamConversationId == conversation.id) {
+            val loading = messageBubbleContainer(false)
+            loading.addView(label(
+                if (streamingAnswer.isEmpty()) "BAZ думает…" else streamingAnswer.toString(),
+                14f, palette.primary, false
+            ).also { streamingBubble = it })
+            messageColumn.addView(loading, topParams(8))
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            clipToPadding = false
+            addView(messageColumn)
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            background = rounded(palette.surface, 18)
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+        }
+        val more = iconButton("+") { showChatActions() }
+        composer.addView(more, LinearLayout.LayoutParams(dp(42), dp(44)))
+        val input = EditText(this).apply {
+            hint = "Сообщение для BAZ…"
+            setTextColor(palette.primary)
+            setHintTextColor(palette.muted)
+            textSize = 15f
+            minLines = 1
+            maxLines = 4
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(5), dp(8), dp(5), dp(8))
+            isEnabled = activeCall == null
+        }
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                val value = input.text.toString()
+                input.text.clear()
+                sendChatMessage(value)
+                true
+            } else false
+        }
+        chatInput = input
+        composer.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        composer.addView(iconButton("◉") {
+            open(VoiceLoopActivity::class.java)
+        }, LinearLayout.LayoutParams(dp(42), dp(44)))
+        composer.addView(iconButton("↑") {
+            val value = input.text.toString()
+            input.text.clear()
+            sendChatMessage(value)
+        }, LinearLayout.LayoutParams(dp(42), dp(44)))
+        root.addView(composer, topParams(8))
+
+        if (activeCall != null) {
+            root.addView(textAction("Отменить запрос", palette.muted) {
+                activeCall?.cancel()
+                activeCall = null
+                val id = activeStreamConversationId
+                activeStreamConversationId = null
+                streamingAnswer.clear()
+                if (id != null) {
+                    val current = findConversation(id)
+                    current?.messages?.add(BazChatMessage("assistant", "Запрос отменён."))
+                    current?.updatedAt = System.currentTimeMillis()
+                    persistConversations()
+                }
+                showTab(TAB_CHATS)
+            }, topParams(3))
+        }
+
+        contentHost.addView(root)
+    }
+
+    private fun messageBubble(
+        conversation: BazChatConversation,
+        message: BazChatMessage,
+        index: Int
+    ): View {
+        val isUser = message.role == "user"
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(11), dp(14), dp(10))
+            background = rounded(
+                if (isUser) BazAppearance.blend(palette.surface, palette.accent, 0.20f)
+                else BazAppearance.cardColor(this@MainActivity, palette),
+                18
+            )
+        }
+        if (!isUser) bubble.addView(label("BAZ", 10f, palette.accent, true))
+        val body = TextView(this).apply {
+            text = markdown(message.content)
+            textSize = 15f
+            setTextColor(palette.primary)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setTextIsSelectable(true)
+        }
+        bubble.addView(body, topParams(if (isUser) 0 else 5))
+        bubble.addView(label(formatTime(message.timestamp), 10f, palette.muted, false, 7))
+
+        if (!isUser && index == conversation.messages.lastIndex) {
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            actions.addView(smallAction("Копировать") { copyText(message.content) })
+            actions.addView(spaceHorizontal(10))
+            actions.addView(smallAction("Озвучить") { speechOutput.speak(message.content) })
+            actions.addView(spaceHorizontal(10))
+            actions.addView(smallAction("Повторить") {
+                val lastQuestion = conversation.messages.lastOrNull { it.role == "user" }?.content
+                if (!lastQuestion.isNullOrBlank()) retryChatMessage(lastQuestion)
+            })
+            bubble.addView(actions, topParams(8))
+        }
+
+        val maxWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        row.addView(bubble, LinearLayout.LayoutParams(
+            maxWidth.coerceAtLeast(dp(190)), ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        return row
+    }
+
+    private fun messageBubbleContainer(isUser: Boolean): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+        }
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(BazAppearance.cardColor(this@MainActivity, palette), 18)
+        }
+        row.addView(bubble, LinearLayout.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.84f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        return bubble
+    }
+
+    private fun showChatActions() {
+        val options = arrayOf("Мои голосовые команды", "Настройки ИИ и приватности", "Очистить этот диалог")
+        AlertDialog.Builder(this)
+            .setTitle("Дополнительные действия")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> open(CustomCommandsActivity::class.java)
+                    1 -> open(AiSettingsActivity::class.java)
+                    2 -> confirmClearConversation()
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun confirmClearConversation() {
+        AlertDialog.Builder(this)
+            .setTitle("Очистить диалог?")
+            .setMessage("Сообщения этого разговора будут удалены из локальной истории BAZ.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Очистить") { _, _ ->
+                val conversation = findConversation(activeChatId)
+                conversation?.messages?.clear()
+                conversation?.title = "Новый диалог"
+                conversation?.updatedAt = System.currentTimeMillis()
+                persistConversations()
+                showTab(TAB_CHATS)
+            }
+            .show()
+    }
+
+    private fun sendChatMessage(rawText: String, appendUser: Boolean = true) {
+        val query = rawText.trim()
+        if (query.isBlank()) return
+        if (activeCall != null) {
+            Toast.makeText(this, "Сначала дождись ответа или отмени текущий запрос.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val conversation = ensureActiveConversation()
+        if (appendUser) {
+            conversation.messages.add(BazChatMessage("user", query))
+            if (conversation.title == "Новый диалог") {
+                conversation.title = query.replace("\n", " ").take(36).ifBlank { "Новый диалог" }
+            }
+            conversation.updatedAt = System.currentTimeMillis()
+        }
+        persistConversations()
+        hideKeyboard()
+        if (selectedTab != TAB_CHATS || activeChatId != conversation.id) {
+            activeChatId = conversation.id
+            showTab(TAB_CHATS)
+        } else {
+            showConversation(conversation)
+        }
+
+        val localResult = try {
+            commandEngine.execute(query)
+        } catch (error: Exception) {
+            null
+        }
+        if (localResult?.handled == true) {
+            conversation.messages.add(BazChatMessage("assistant", localResult.displayText))
+            conversation.updatedAt = System.currentTimeMillis()
+            persistConversations()
+            showTab(TAB_CHATS)
+            return
+        }
+
+        if (AiPrivacy.looksSensitive(query)) {
+            addAssistantMessage(
+                conversation,
+                "Я не отправил этот текст в облако: он может содержать личные или секретные данные. Удали такие сведения и повтори вопрос."
+            )
+            return
+        }
+        if (!AiPrivacy.isCloudTextAllowed(this)) {
+            addAssistantMessage(
+                conversation,
+                "Облачный ИИ отключён в настройках приватности. Локальные команды продолжают работать. Чтобы использовать чат с облачной моделью, открой «Настройки ИИ» и отдельно разреши отправку текста несекретных запросов."
+            )
+            return
+        }
+
+        val selection = AiProviderSettings.selection(this)
+        val credentials = try {
+            credentialStore.read(selection.provider)
+        } catch (_: Exception) {
+            null
+        }
+        if (credentials == null) {
+            addAssistantMessage(
+                conversation,
+                "Для " + selection.provider.displayName + " ещё не сохранён API-ключ. Открой настройки ИИ, добавь ключ и вернись к разговору."
+            )
+            return
+        }
+
+        val quota = OpenRouterQuota.reserve(this)
+        if (!quota.allowed) {
+            addAssistantMessage(conversation, quota.message)
+            return
+        }
+
+        activeStreamConversationId = conversation.id
+        streamingAnswer.clear()
+        showConversation(conversation)
+        val history = conversation.messages.dropLast(1).takeLast(12)
+            .filter { it.role == "user" || it.role == "assistant" }
+            .map { AiChatMessage(it.role, it.content) }
+
+        activeCall = try {
+            aiProviderClient.stream(
+                provider = selection.provider,
+                model = selection.model,
+                credentials = credentials,
+                history = history,
+                userMessage = query,
+                listener = object : AiProviderStreamListener {
+                    override fun onDelta(text: String) {
+                        streamingAnswer.append(text)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed &&
+                                activeStreamConversationId == conversation.id) {
+                                streamingBubble?.text = markdown(streamingAnswer.toString())
+                            }
+                        }
+                    }
+
+                    override fun onComplete() {
+                        val answer = streamingAnswer.toString().trim()
+                        runOnUiThread {
+                            activeCall = null
+                            activeStreamConversationId = null
+                            streamingBubble = null
+                            streamingAnswer.clear()
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            val current = findConversation(conversation.id) ?: return@runOnUiThread
+                            current.messages.add(
+                                BazChatMessage(
+                                    "assistant",
+                                    answer.ifBlank { "Модель вернула пустой ответ. Попробуй переформулировать запрос." }
+                                )
+                            )
+                            current.updatedAt = System.currentTimeMillis()
+                            persistConversations()
+                            if (activeChatId == current.id && selectedTab == TAB_CHATS) showConversation(current)
+                            else if (selectedTab == TAB_CHATS) showChatList()
+                        }
+                    }
+
+                    override fun onError(message: String) {
+                        runOnUiThread {
+                            activeCall = null
+                            activeStreamConversationId = null
+                            streamingBubble = null
+                            streamingAnswer.clear()
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            val current = findConversation(conversation.id) ?: return@runOnUiThread
+                            current.messages.add(BazChatMessage("assistant", message))
+                            current.updatedAt = System.currentTimeMillis()
+                            persistConversations()
+                            if (activeChatId == current.id && selectedTab == TAB_CHATS) showConversation(current)
+                            else if (selectedTab == TAB_CHATS) showChatList()
+                        }
+                    }
+                },
+                maxTokens = 2048,
+                systemPrompt = CHAT_SYSTEM_PROMPT
+            )
+        } catch (error: Exception) {
+            activeStreamConversationId = null
+            addAssistantMessage(
+                conversation,
+                error.message ?: "Не удалось запустить запрос. Проверь интернет, настройки провайдера и ключ."
+            )
+            null
+        }
+    }
+
+    private fun retryChatMessage(query: String) {
+        val conversation = findConversation(activeChatId) ?: return
+        if (activeCall != null) return
+        if (conversation.messages.lastOrNull()?.role == "assistant") {
+            conversation.messages.removeAt(conversation.messages.lastIndex)
+        }
+        val lastUserIndex = conversation.messages.indexOfLast { it.role == "user" }
+        if (lastUserIndex >= 0) {
+            while (conversation.messages.size > lastUserIndex + 1) {
+                conversation.messages.removeAt(conversation.messages.lastIndex)
+            }
+        }
+        conversation.updatedAt = System.currentTimeMillis()
+        persistConversations()
+        sendChatMessage(query, appendUser = false)
+    }
+
+    private fun addAssistantMessage(conversation: BazChatConversation, text: String) {
+        conversation.messages.add(BazChatMessage("assistant", text))
+        conversation.updatedAt = System.currentTimeMillis()
+        persistConversations()
+        if (selectedTab == TAB_CHATS && activeChatId == conversation.id) showConversation(conversation)
+    }
+
+    private fun createConversation(): BazChatConversation {
+        val conversation = BazChatStore.newConversation()
+        conversations.add(conversation)
+        activeChatId = conversation.id
+        persistConversations()
+        return conversation
+    }
+
+    private fun startNewConversation() {
+        createConversation()
+        showTab(TAB_CHATS)
+    }
+
+    private fun ensureActiveConversation(): BazChatConversation =
+        findConversation(activeChatId) ?: createConversation()
+
+    private fun findConversation(id: String?): BazChatConversation? =
+        id?.let { wanted -> conversations.firstOrNull { it.id == wanted } }
+
+    private fun setActiveConversation(id: String) {
+        activeChatId = id
+        persistConversations()
+        showTab(TAB_CHATS)
+    }
+
+    private fun persistConversations() {
+        conversations.sortByDescending { it.updatedAt }
+        while (conversations.size > 20) conversations.removeAt(conversations.lastIndex)
+        BazChatStore.save(this, conversations, activeChatId)
+    }
+
+    // -------------------------------------------------------------------------
+    // Settings
+    // -------------------------------------------------------------------------
 
     private fun showSettings() {
         contentHost.removeAllViews()
         val page = page()
         page.addView(label("Настройки", 28f, palette.primary, true))
-        page.addView(label("Внешний вид и дополнительные возможности BAZ", 14f, palette.muted, false, 5))
+        page.addView(label("Настрой BAZ под себя", 14f, palette.muted, false, 4))
 
-        val themeCard = card()
-        themeCard.addView(label("ВНЕШНИЙ ВИД", 11f, palette.accent, true))
-        val currentTheme = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_THEME, "emerald") ?: "emerald"
-        themeCard.addView(label("Тема: ${themeNames[currentTheme] ?: themeNames.getValue("emerald")}", 16f, palette.primary, true, 9))
-        themeCard.addView(label("Выбор сохраняется и применяется ко всем экранам главного интерфейса.", 13f, palette.muted, false, 5))
-        themeCard.addView(actionButton("Выбрать тему", palette.raised) { chooseTheme() }, params(12))
-        page.addView(themeCard, params(20))
+        val appearance = card()
+        appearance.addView(sectionTitle("ВНЕШНИЙ ВИД"))
+        appearance.addView(settingRow("Тема приложения", themeName()) {
+            chooseTheme()
+        })
+        appearance.addView(settingRow("Цвет акцента", "Настрой изумрудный или выбери другой оттенок") {
+            chooseAccent()
+        })
+        appearance.addView(settingRow("Обои", "Изображение будет отображаться ненавязчиво на фоне") {
+            chooseWallpaper()
+        })
+        appearance.addView(label("Прозрачность карточек", 13f, palette.primary, true, 14))
+        val opacity = settingSeekBar(
+            getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).getInt(BazAppearance.KEY_OPACITY, 92) - 35,
+            65
+        ) { progress ->
+            getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                .putInt(BazAppearance.KEY_OPACITY, progress + 35).apply()
+        }
+        appearance.addView(opacity, topParams(4))
+        appearance.addView(label("Интенсивность свечения", 13f, palette.primary, true, 12))
+        val glow = settingSeekBar(
+            getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).getInt(BazAppearance.KEY_GLOW, 55),
+            100
+        ) { progress ->
+            getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                .putInt(BazAppearance.KEY_GLOW, progress).apply()
+        }
+        appearance.addView(glow, topParams(4))
+        appearance.addView(actionButton("Предварительный просмотр", palette.raised) {
+            previewTheme(getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE)
+                .getString(BazAppearance.KEY_THEME, "emerald") ?: "emerald")
+        }, topParams(14))
+        page.addView(appearance, topParams(18))
 
-        val aiCard = card()
-        aiCard.addView(label("ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ", 11f, palette.accent, true))
-        aiCard.addView(label("Облачные провайдеры", 17f, palette.primary, true, 8))
-        aiCard.addView(actionButton("Открыть настройки ИИ", palette.raised) { open(AiSettingsActivity::class.java) }, params(12))
-        page.addView(aiCard, params(12))
+        val voice = card()
+        voice.addView(sectionTitle("ГОЛОС"))
+        val selectedEngine = speechOutput.selectedEngine()
+        voice.addView(settingRow(
+            "Голосовой движок",
+            selectedEngine?.let { engineId -> speechOutput.availableEngines().firstOrNull { it.first == engineId }?.second }
+                ?: "Автоматически · RuVoice / RHVoice"
+        ) { chooseVoiceEngine() })
+        voice.addView(label("Скорость речи", 13f, palette.primary, true, 13))
+        val savedRate = getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).getFloat(SPEECH_RATE_KEY, 1.0f)
+        val speedLabel = label(String.format(Locale.getDefault(), "%.2f×", savedRate), 12f, palette.muted, false, 3)
+        voice.addView(speedLabel)
+        val speed = SeekBar(this).apply {
+            max = 60
+            progress = ((savedRate.coerceIn(0.7f, 1.3f) - 0.7f) * 100f).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val rate = (progress + 70) / 100f
+                    speedLabel.text = String.format(Locale.getDefault(), "%.2f×", rate)
+                    if (fromUser) speechOutput.setSpeechRate(rate)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        voice.addView(speed, topParams(2))
+        voice.addView(textAction("Проверить голос", palette.accent) {
+            speechOutput.speak("Привет! Это голос BAZ. Настройки речи сохранены.")
+        }, topParams(5))
+        page.addView(voice, topParams(12))
+
+        val ai = card()
+        ai.addView(sectionTitle("ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ И ПРИВАТНОСТЬ"))
+        ai.addView(label(
+            "Провайдеры, модели, API-ключи и разрешение на отправку текста управляются отдельно. Ключи остаются в Android Keystore.",
+            13f, palette.muted, false, 7
+        ))
+        ai.addView(actionButton("Настройки ИИ и приватности", palette.raised) {
+            open(AiSettingsActivity::class.java)
+        }, topParams(12))
+        page.addView(ai, topParams(12))
+
+        val commands = card()
+        commands.addView(sectionTitle("КОМАНДЫ И УСТРОЙСТВО"))
+        commands.addView(settingRow("Мои голосовые команды", "Создание собственных локальных фраз") {
+            open(CustomCommandsActivity::class.java)
+        })
+        commands.addView(settingRow("Центр управления телефоном", "Быстрые переходы к системным настройкам") {
+            open(SystemControlCenterActivity::class.java)
+        })
+        page.addView(commands, topParams(12))
 
         val devCard = card()
-        devCard.addView(label("ДЛЯ РАЗРАБОТЧИКА", 11f, palette.accent, true))
-        devCard.addView(label("Старая техническая панель", 17f, palette.primary, true, 8))
-        devCard.addView(label("Диагностика, журналы, тест микрофона и GigaAM остаются отдельно от обычного интерфейса.", 13f, palette.muted, false, 5))
+        devCard.addView(sectionTitle("ДЛЯ РАЗРАБОТЧИКА"))
+        devCard.addView(label(
+            "Диагностика, журналы, тест микрофона и GigaAM-v4 находятся отдельно от обычного интерфейса.",
+            13f, palette.muted, false, 6
+        ))
         val devSwitch = Switch(this).apply {
             text = "Режим разработчика"
             textSize = 14f
             setTextColor(palette.primary)
-            isChecked = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DEV_MODE, false)
+            isChecked = getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE)
+                .getBoolean(KEY_DEV_MODE, false)
             setOnCheckedChangeListener { _, checked ->
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_DEV_MODE, checked).apply()
-                developerButtonVisibility(devCard, checked)
+                getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_DEV_MODE, checked).apply()
+                developerButton.visibility = if (checked) View.VISIBLE else View.GONE
             }
         }
-        devCard.addView(devSwitch, params(14))
+        devCard.addView(devSwitch, topParams(13))
         val developerButton = actionButton("Открыть панель разработчика", palette.raised) {
-            if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DEV_MODE, false)) open(DeveloperActivity::class.java)
-            else AlertDialog.Builder(this).setMessage("Сначала включи режим разработчика.").setPositiveButton("Хорошо", null).show()
+            if (getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).getBoolean(KEY_DEV_MODE, false)) {
+                open(DeveloperActivity::class.java)
+            } else {
+                Toast.makeText(this, "Сначала включи режим разработчика.", Toast.LENGTH_SHORT).show()
+            }
         }
-        developerButton.tag = DEV_ENTRY_TAG
-        devCard.addView(developerButton, params(8))
         developerButton.visibility = if (devSwitch.isChecked) View.VISIBLE else View.GONE
-        page.addView(devCard, params(12))
-        page.addView(label("Переключение темы и интерфейса не меняет настройки распознавания, голосовой движок или сохранённые команды.", 12f, palette.muted, false, 18))
-        contentHost.addView(ScrollView(this).apply { isFillViewport = true; addView(page) })
+        devCard.addView(developerButton, topParams(8))
+        page.addView(devCard, topParams(12))
+
+        page.addView(label(
+            "Изменение оформления не меняет модель распознавания, локальные команды или сохранённые ключи.",
+            11f, palette.muted, false, 18
+        ))
+        contentHost.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(page)
+            setBackgroundColor(Color.TRANSPARENT)
+        })
     }
 
     private fun chooseTheme() {
-        val keys = themeNames.keys.toList()
-        val labels = keys.map { themeNames.getValue(it) }.toTypedArray()
-        val current = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_THEME, "emerald")
-        val checked = keys.indexOf(current).coerceAtLeast(0)
+        val keys = listOf("emerald", "graphite", "midnight", "light")
+        val labels = arrayOf("Emerald · Изумрудная", "Graphite · Графит", "Midnight · Полночь", "Light · Светлая")
         AlertDialog.Builder(this)
             .setTitle("Тема BAZ")
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_THEME, keys[which]).apply()
-                dialog.dismiss()
+            .setItems(labels) { _, which -> previewTheme(keys[which]) }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun previewTheme(themeKey: String) {
+        val preview = BazAppearance.paletteForTheme(this, themeKey)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+            setBackgroundColor(preview.background)
+        }
+        box.addView(label("BAZ", 25f, preview.primary, true))
+        box.addView(label(
+            when (themeKey) {
+                "graphite" -> "Graphite · Графитовый минимализм"
+                "midnight" -> "Midnight · Глубокий синий"
+                "light" -> "Light · Светлая тема"
+                else -> "Emerald · Чёрный и изумрудный"
+            },
+            13f, preview.muted, false, 4
+        ))
+        val sample = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(preview.surface, 18)
+        }
+        sample.addView(label("Пример карточки", 16f, preview.primary, true))
+        sample.addView(label("Текст, фон и акцент темы", 12f, preview.muted, false, 6))
+        sample.addView(label("Активное состояние", 12f, preview.accent, true, 12))
+        box.addView(sample, topParams(18))
+        AlertDialog.Builder(this)
+            .setTitle("Предпросмотр темы")
+            .setView(box)
+            .setNegativeButton("Назад", null)
+            .setPositiveButton("Применить") { _, _ ->
+                getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                    .putString(BazAppearance.KEY_THEME, themeKey).apply()
+                applyPalette()
+                buildShell()
+                showTab(TAB_SETTINGS)
+            }
+            .show()
+    }
+
+    private fun chooseAccent() {
+        val colors = listOf(
+            "По умолчанию для темы" to 0,
+            "Изумрудный" to Color.rgb(72, 166, 119),
+            "Серебристый" to Color.rgb(164, 177, 190),
+            "Синий" to Color.rgb(88, 139, 218),
+            "Фиолетовый" to Color.rgb(151, 119, 205),
+            "Тёплый янтарный" to Color.rgb(191, 151, 88)
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Цвет акцента")
+            .setItems(colors.map { it.first }.toTypedArray()) { _, which ->
+                getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                    .putInt(BazAppearance.KEY_ACCENT, colors[which].second).apply()
                 applyPalette()
                 buildShell()
                 showTab(TAB_SETTINGS)
@@ -223,52 +1157,188 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun developerButtonVisibility(card: LinearLayout, enabled: Boolean) {
-        for (i in 0 until card.childCount) {
-            val child = card.getChildAt(i)
-            if (child.tag == DEV_ENTRY_TAG) child.visibility = if (enabled) View.VISIBLE else View.GONE
-        }
+    private fun chooseWallpaper() {
+        val choices = arrayOf("Выбрать изображение", "Убрать обои")
+        AlertDialog.Builder(this)
+            .setTitle("Фон приложения")
+            .setItems(choices) { _, which ->
+                if (which == 0) {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    }
+                    startActivityForResult(intent, REQUEST_WALLPAPER)
+                } else {
+                    getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                        .remove(BazAppearance.KEY_WALLPAPER).apply()
+                    buildWallpaper()
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
+
+    private fun chooseVoiceEngine() {
+        val engines = speechOutput.availableEngines()
+        val options = mutableListOf<Pair<String, String>>()
+        options.add("auto" to "Автоматически · RuVoice / RHVoice")
+        engines.forEach { (id, label) ->
+            if (id != "auto") options.add(id to label)
+        }
+        val current = speechOutput.selectedEngine() ?: "auto"
+        val selected = options.indexOfFirst { it.first == current }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Голос BAZ")
+            .setSingleChoiceItems(options.map { it.second }.toTypedArray(), selected) { dialog, which ->
+                val id = options[which].first
+                speechOutput.selectEngine(if (id == "auto") null else id)
+                dialog.dismiss()
+                Toast.makeText(this, "Настройка голоса сохранена.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun settingSeekBar(progressValue: Int, maxValue: Int, changed: (Int) -> Unit): SeekBar =
+        SeekBar(this).apply {
+            max = maxValue
+            progress = progressValue.coerceIn(0, maxValue)
+            progressTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) changed(progress)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    if (selectedTab == TAB_SETTINGS) {
+                        applyPalette()
+                        buildShell()
+                        showTab(TAB_SETTINGS)
+                    }
+                }
+            })
+        }
+
+    private fun themeName(): String = when (
+        getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).getString(BazAppearance.KEY_THEME, "emerald")
+    ) {
+        "graphite" -> "Graphite · Графит"
+        "midnight" -> "Midnight · Полночь"
+        "light" -> "Light · Светлая"
+        else -> "Emerald · Изумрудная"
+    }
+
+    // -------------------------------------------------------------------------
+    // UI helpers
+    // -------------------------------------------------------------------------
 
     private fun page() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(22), dp(28), dp(22), dp(24))
-        setBackgroundColor(palette.background)
+        setPadding(dp(22), dp(22), dp(22), dp(24))
+        setBackgroundColor(Color.TRANSPARENT)
     }
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(18), dp(18), dp(18), dp(18))
-        background = rounded(palette.surface, 20)
+        setPadding(dp(17), dp(16), dp(17), dp(16))
+        background = rounded(BazAppearance.cardColor(this@MainActivity, palette), 20)
     }
 
-    private fun open(target: Class<*>) { startActivity(Intent(this, target)) }
+    private fun sectionTitle(value: String) =
+        label(value, 10f, palette.accent, true)
 
-    private fun navButton(value: String, tab: Int) = Button(this).apply {
-        text = value
-        isAllCaps = false
-        textSize = 12f
-        minHeight = dp(44)
-        setOnClickListener { showTab(tab) }
+    private fun settingRow(title: String, description: String, click: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(11), 0, dp(10))
+            setOnClickListener { click() }
+        }
+        row.addView(label(title, 15f, palette.primary, true))
+        row.addView(label(description, 12f, palette.muted, false, 4))
+        return row
     }
 
-    private fun actionButton(value: String, color: Int, primary: Boolean = false, click: () -> Unit) = Button(this).apply {
-        text = value
-        isAllCaps = false
-        textSize = 14f
-        setTextColor(if (primary) Color.BLACK else palette.primary)
-        background = rounded(color, 14)
-        minHeight = dp(50)
-        setOnClickListener { click() }
-    }
+    private fun actionButton(value: String, color: Int, primary: Boolean = false, click: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(if (primary) Color.BLACK else palette.primary)
+            background = rounded(color, 15)
+            minHeight = dp(50)
+            setPadding(dp(15), dp(9), dp(15), dp(9))
+            setOnClickListener { click() }
+        }
 
-    private fun label(value: String, size: Float, color: Int, bold: Boolean, top: Int = 0) = TextView(this).apply {
+    private fun compactAction(value: String, click: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.muted)
+            background = rounded(palette.surface, 12)
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { click() }
+        }
+
+    private fun iconButton(value: String, click: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(palette.accent)
+            background = rounded(palette.raised, 14)
+            setOnClickListener { click() }
+            contentDescription = value
+        }
+
+    private fun textAction(value: String, color: Int, click: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 13f
+            setTextColor(color)
+            setPadding(dp(2), dp(5), dp(2), dp(5))
+            setOnClickListener { click() }
+        }
+
+    private fun smallAction(value: String, click: () -> Unit) =
+        TextView(this).apply {
+            text = value
+            textSize = 10f
+            setTextColor(palette.accent)
+            setOnClickListener { click() }
+        }
+
+    private fun label(
+        value: String,
+        size: Float,
+        color: Int,
+        bold: Boolean,
+        top: Int = 0
+    ) = TextView(this).apply {
         text = value
         textSize = size
         setTextColor(color)
         if (bold) setTypeface(typeface, Typeface.BOLD)
-        setLineSpacing(dp(3).toFloat(), 1f)
-        layoutParams = params(top)
+        setLineSpacing(dp(2).toFloat(), 1f)
+        layoutParams = topParams(top)
+    }
+
+    private fun divider(top: Int): View = View(this).apply {
+        setBackgroundColor(BazAppearance.blend(palette.background, palette.muted, 0.16f))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+        ).apply { topMargin = dp(top) }
+    }
+
+    private fun space(top: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(top))
+    }
+
+    private fun spaceHorizontal(width: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(width), 1)
     }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
@@ -276,21 +1346,117 @@ class MainActivity : Activity() {
         cornerRadius = dp(radius).toFloat()
     }
 
-    private fun params(top: Int) = LinearLayout.LayoutParams(
+    private fun topParams(top: Int) = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
     ).apply { topMargin = dp(top) }
 
-    private fun weightedParams() = LinearLayout.LayoutParams(0, dp(48), 1f)
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = BazAppearance.dp(this, value)
+
+    private fun open(target: Class<*>) {
+        startActivity(Intent(this, target))
+    }
+
+    private fun hideKeyboard() {
+        try {
+            val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            manager.hideSoftInputFromWindow(currentFocus?.windowToken, 0)
+        } catch (_: Exception) { }
+    }
+
+    private fun copyText(value: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("BAZ", value))
+        Toast.makeText(this, "Ответ скопирован.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun formatTime(timestamp: Long): String =
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
+
+    private fun markdown(source: String): CharSequence {
+        val output = SpannableStringBuilder()
+        var inCode = false
+        source.lines().forEachIndexed { index, sourceLine ->
+            val line = sourceLine.trimStart()
+            if (line.startsWith("```")) {
+                inCode = !inCode
+            } else {
+                val start = output.length
+                var display = sourceLine
+                var heading = false
+                if (!inCode) {
+                    val hashCount = display.takeWhile { it == '#' }.length
+                    if (hashCount in 1..3 && display.length > hashCount && display[hashCount] == ' ') {
+                        display = display.drop(hashCount + 1)
+                        heading = true
+                    } else if (display.trimStart().startsWith("- ") || display.trimStart().startsWith("* ")) {
+                        display = "• " + display.trimStart().drop(2)
+                    } else if (Regex("^\\d+\\. ").containsMatchIn(display.trimStart())) {
+                        display = display.trimStart()
+                    }
+                }
+                output.append(display)
+                if (inCode) {
+                    output.setSpan(TypefaceSpan("monospace"), start, output.length, 0)
+                    output.setSpan(
+                        BackgroundColorSpan(palette.raised),
+                        start,
+                        output.length,
+                        0
+                    )
+                } else if (heading && output.length > start) {
+                    output.setSpan(StyleSpan(Typeface.BOLD), start, output.length, 0)
+                    output.setSpan(RelativeSizeSpan(1.08f), start, output.length, 0)
+                }
+                if (index < source.lines().lastIndex) output.append("\n")
+            }
+        }
+
+        val plain = output.toString()
+        Regex("\\*\\*(.+?)\\*\\*").findAll(plain).forEach { match ->
+            output.setSpan(StyleSpan(Typeface.BOLD), match.range.first, match.range.last + 1, 0)
+        }
+        Regex("(?<!\\*)\\*([^*]+)\\*(?!\\*)").findAll(plain).forEach { match ->
+            output.setSpan(StyleSpan(Typeface.ITALIC), match.range.first, match.range.last + 1, 0)
+        }
+        Regex("`([^`]+)`").findAll(plain).forEach { match ->
+            output.setSpan(TypefaceSpan("monospace"), match.range.first, match.range.last + 1, 0)
+            output.setSpan(BackgroundColorSpan(palette.raised), match.range.first, match.range.last + 1, 0)
+        }
+        return output
+    }
+
+    @Deprecated("Uses ACTION_OPEN_DOCUMENT for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_WALLPAPER && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                getSharedPreferences(BazAppearance.PREFS, MODE_PRIVATE).edit()
+                    .putString(BazAppearance.KEY_WALLPAPER, uri.toString()).apply()
+                buildWallpaper()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Не удалось сохранить доступ к изображению.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     companion object {
-        private const val PREFS = "baz_interface_preferences"
-        private const val KEY_DEV_MODE = "developer_mode_enabled"
-        private const val KEY_THEME = "appearance_theme"
-        private const val KEY_TAB = "selected_tab"
-        private const val DEV_ENTRY_TAG = "developer-entry"
         private const val TAB_HOME = 0
-        private const val TAB_COMMANDS = 1
+        private const val TAB_CHATS = 1
         private const val TAB_SETTINGS = 2
+        private const val KEY_TAB = "selected_tab"
+        private const val KEY_DEV_MODE = "developer_mode_enabled"
+        private const val REQUEST_WALLPAPER = 9201
+        private const val VOICE_PREFS = "baz_voice_preferences"
+        private const val SPEECH_RATE_KEY = "speech_rate"
+        private const val CHAT_SYSTEM_PROMPT =
+            "Ты — BAZ, персональный ИИ-помощник. Отвечай на русском языке, если пользователь не попросил другой язык. " +
+                "В чате можно использовать Markdown: заголовки, списки, выделение, таблицы и блоки кода. " +
+                "Для сложных вопросов давай структурированные и достаточно подробные объяснения. " +
+                "Не выдумывай факты и прямо отмечай неопределённость. " +
+                "Не утверждай, что выполнил действие на телефоне: Android-команды выполняются только локальным движком BAZ. " +
+                "Не проси пароли, API-ключи, платёжные данные и другие секреты. " +
+                "Не утверждай, что имеешь доступ к Telegram-сообщениям, контактам или файлам пользователя."
     }
 }
