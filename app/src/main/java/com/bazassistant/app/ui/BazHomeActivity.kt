@@ -105,6 +105,18 @@ class BazHomeActivity : ComponentActivity() {
             DisposableEffect(controller) { onDispose { controller.close() } }
 
             val pipelineState by controller.uiState.collectAsState()
+            LaunchedEffect(pipelineState) {
+                status = when (val state = pipelineState) {
+                    AssistantUiState.LoadingModel -> "Загружаю модель…"
+                    AssistantUiState.Idle -> "Распознавание готово"
+                    is AssistantUiState.Listening -> "Слушаю…"
+                    AssistantUiState.Recognizing -> "Распознаю речь локально…"
+                    AssistantUiState.RunningLocal -> "Выполняю локальную команду…"
+                    AssistantUiState.AskingCloud -> "Обрабатываю текст в облачном ИИ…"
+                    AssistantUiState.Speaking -> "Озвучиваю ответ…"
+                    is AssistantUiState.Error -> state.message
+                }
+            }
             val debugTimings by controller.debugTimings.collectAsState()
             var debugPanel by rememberSaveable { mutableStateOf(false) }
             val haptics = LocalHapticFeedback.current
@@ -276,7 +288,7 @@ private fun BazRoot(
                 onCommands = { onCommandsOpen(true) },
                 onSettings = { onPage(BazPage.SETTINGS) },
                 onMusic = onMusic,
-                onSuggestion = { phrase -> onInfo("Команда: " + phrase) }
+                onSuggestion = onSubmitText
             )
             BazPage.SETTINGS -> BazSettingsScreen(
                 style = style,
