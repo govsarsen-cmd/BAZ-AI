@@ -12,18 +12,23 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private val CleanLight = lightColorScheme(
     primary = Color(0xFF0A84FF),
-    onPrimary = Color.White,
+    onPrimary = Color(0xFF001D35),
     secondary = Color(0xFF526477),
     background = Color(0xFFF2F2F7),
     onBackground = Color(0xFF17171A),
-    surface = Color.White,
+    surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF17171A),
     surfaceVariant = Color(0xFFE7E7ED),
     onSurfaceVariant = Color(0xFF555560),
+    outline = Color(0xFF8E8E93),
+    outlineVariant = Color(0xFFD8D8DE),
     error = Color(0xFFFF3B30)
 )
 
@@ -37,6 +42,8 @@ private val CleanDark = darkColorScheme(
     onSurface = Color(0xFFF5F5F7),
     surfaceVariant = Color(0xFF2C2C2E),
     onSurfaceVariant = Color(0xFFC4C4CC),
+    outline = Color(0xFF8E8E93),
+    outlineVariant = Color(0xFF3A3A3C),
     error = Color(0xFFFF453A)
 )
 
@@ -75,10 +82,16 @@ fun BazTheme(
             if (useDark) MaterialFallbackDark else MaterialFallbackLight
         }
     }
-
+    val type = Typography(
+        headlineLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp),
+        headlineMedium = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 35.sp),
+        titleLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp),
+        bodyLarge = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 23.sp),
+        bodyMedium = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp)
+    )
     MaterialTheme(
         colorScheme = colors,
-        typography = Typography(),
+        typography = type,
         shapes = Shapes(
             extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
             small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
