@@ -8,7 +8,7 @@
   {"id":"APP_LAUNCH","handler":"APP_LAUNCH","patterns":["открой приложение {app}","открой {app}","запусти {app}","покажи {app}","зайди в {app}"]},
   {"id":"OPEN_SETTINGS","handler":"OPEN_SETTINGS","patterns":["открой настройки","открой системные настройки","зайди в настройки телефона"]},
   {"id":"OPEN_WIFI_SETTINGS","handler":"OPEN_WIFI_SETTINGS","patterns":["открой настройки вайфая","открой настройки wi fi","открой настройки wifi","перейди в настройки сети"]},
-  {"id":"OPEN_BLUETOOTH_SETTINGS","handler":"OPEN_BLUETOOTH_SETTINGS","patterns":["открой настройки bluetooth","открой блютуз","открой настройки блютуза"]},
+  {"id":"OPEN_BLUETOOTH_SETTINGS","handler":"OPEN_BLUETOOTH_SETTINGS","patterns":["открой настройки bluetooth","открой настройки блютуза"]},
   {"id":"OPEN_DISPLAY_SETTINGS","handler":"OPEN_DISPLAY_SETTINGS","patterns":["открой настройки экрана","настройки дисплея","перейди в настройки экрана"]},
   {"id":"OPEN_BATTERY_SETTINGS","handler":"OPEN_BATTERY_SETTINGS","patterns":["открой настройки батареи","открой настройки аккумулятора","открой энергосбережение"]},
   {"id":"BATTERY_STATUS","handler":"BATTERY_STATUS","patterns":["сколько заряда","сколько осталось батареи","какой заряд батареи","сколько процентов батареи","проверь заряд"]},
