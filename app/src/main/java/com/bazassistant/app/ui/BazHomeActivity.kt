@@ -739,7 +739,7 @@ private fun SuggestionPill(text: String, onClick: (String) -> Unit) {
             Spacer(Modifier.width(11.dp))
             Text(text, fontSize = 13.sp)
             Spacer(Modifier.weight(1f))
-            Text("›", color = BazMuted, fontSize = 20.sp)
+            Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 20.sp)
         }
     }
 }
