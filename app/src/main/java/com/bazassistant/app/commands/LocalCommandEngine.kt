@@ -7,6 +7,17 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.provider.AlarmClock
+import android.provider.Settings
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import kotlin.random.Random
+import kotlin.math.roundToInt
 import java.text.Normalizer
 import java.util.Locale
 
@@ -50,6 +61,21 @@ class LocalCommandEngine(context: Context) {
                 else -> outcome(false, "Не удалось открыть ${app.label}.", "Не удалось открыть ${app.label}.")
             }
         }
+        register("VOLUME_SET") { match -> setVolumePercent(match.slots["level"].orEmpty()) }
+        register("OPEN_SETTINGS") { openSystemSettings(Settings.ACTION_SETTINGS, "системные настройки") }
+        register("OPEN_WIFI_SETTINGS") { openSystemSettings(Settings.ACTION_WIFI_SETTINGS, "настройки Wi-Fi") }
+        register("OPEN_BLUETOOTH_SETTINGS") { openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS, "настройки Bluetooth") }
+        register("OPEN_DISPLAY_SETTINGS") { openSystemSettings(Settings.ACTION_DISPLAY_SETTINGS, "настройки экрана") }
+        register("OPEN_BATTERY_SETTINGS") { openSystemSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS, "настройки батареи") }
+        register("BATTERY_STATUS") { batteryStatus() }
+        register("STORAGE_STATUS") { storageStatus() }
+        register("DEVICE_INFO") { deviceInfo() }
+        register("DATE_TODAY") { dateToday() }
+        register("TIME_NOW") { timeNow() }
+        register("DATE_ADD_DAYS") { match -> addDays(match.slots["days"].orEmpty()) }
+        register("WEEKDAY_QUERY") { match -> weekdayFor(match.slots["date"].orEmpty()) }
+        register("CALCULATE") { match -> calculate(match.slots["expression"].orEmpty()) }
+        register("RANDOM_NUMBER") { match -> randomNumber(match.slots["range"].orEmpty()) }
     }
 
     private fun dispatchCatalog(text: String): CommandOutcome? {
@@ -105,6 +131,155 @@ class LocalCommandEngine(context: Context) {
         return outcome(false,
             "Пока не умею выполнять эту команду. Попробуй: «открой Telegram», «поставь таймер на 10 минут» или «сделай тише».",
             "Пока не умею выполнять эту команду. Попробуй открыть Telegram, поставить таймер или изменить громкость.")
+    }
+
+    private fun openSystemSettings(action: String, label: String): CommandOutcome {
+        return try {
+            val requested = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = if (requested.resolveActivity(appContext.packageManager) != null) {
+                requested
+            } else {
+                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+            outcome(true, "Открываю $label.", "Открываю $label.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось открыть $label.", "Не удалось открыть $label.")
+        }
+    }
+
+    private fun batteryStatus(): CommandOutcome {
+        val battery = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return outcome(false, "Не удалось получить состояние батареи.", "Не удалось проверить заряд батареи.")
+        val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        if (level < 0) return outcome(false, "Состояние батареи недоступно.", "Не удалось определить заряд батареи.")
+        val percent = (level * 100f / scale).roundToInt()
+        val status = when (battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "идёт зарядка"
+            BatteryManager.BATTERY_STATUS_FULL -> "батарея заряжена"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "телефон не подключён к зарядке"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "зарядка не выполняется"
+            else -> "статус зарядки неизвестен"
+        }
+        return outcome(true, "Заряд батареи: $percent%. $status.", "Осталось $percent процентов. $status.")
+    }
+
+    private fun storageStatus(): CommandOutcome {
+        return try {
+            val stats = StatFs(Environment.getDataDirectory().path)
+            val free = stats.availableBytes
+            val total = stats.totalBytes
+            val freeText = formatBytes(free)
+            val totalText = formatBytes(total)
+            outcome(true, "Свободно $freeText из $totalText внутренней памяти.", "Свободно $freeText внутренней памяти.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось проверить свободную память.", "Не удалось проверить свободную память телефона.")
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) String.format(Locale("ru"), "%.1f ГБ", gb)
+        else String.format(Locale("ru"), "%.0f МБ", bytes / (1024.0 * 1024.0))
+    }
+
+    private fun deviceInfo(): CommandOutcome {
+        val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.titlecase(Locale("ru")) }
+        val model = Build.MODEL.orEmpty()
+        val android = Build.VERSION.RELEASE.orEmpty()
+        return outcome(true, "$manufacturer $model · Android $android", "Телефон $manufacturer $model. Версия Android $android.")
+    }
+
+    private fun dateToday(): CommandOutcome {
+        val today = LocalDate.now()
+        val date = today.format(DateTimeFormatter.ofPattern("d MMMM yyyy 'года'", Locale("ru")))
+        val weekday = today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
+        return outcome(true, "Сегодня $date, $weekday.", "Сегодня $date. $weekday.")
+    }
+
+    private fun timeNow(): CommandOutcome {
+        val now = java.time.LocalTime.now()
+        val value = now.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+        return outcome(true, "Сейчас $value.", "Сейчас $value.")
+    }
+
+    private fun addDays(rawDays: String): CommandOutcome {
+        val amount = numberParser.parseNumber(rawDays)?.toLong()
+            ?: return outcome(true, "Не понял количество дней.", "На сколько дней вперёд посчитать?")
+        if (amount !in 0L..36_500L) {
+            return outcome(true, "Поддерживается диапазон от 0 до 36500 дней.", "Назови число дней от нуля до тридцати шести тысяч пятисот.")
+        }
+        val target = LocalDate.now().plusDays(amount)
+        val date = target.format(DateTimeFormatter.ofPattern("d MMMM yyyy 'года'", Locale("ru")))
+        val weekday = target.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
+        return outcome(true, "Через $amount дн. будет $date, $weekday.", "Через $amount дней будет $date. $weekday.")
+    }
+
+    private fun weekdayFor(rawDate: String): CommandOutcome {
+        val date = parseNaturalDate(rawDate)
+            ?: return outcome(true, "Не понял дату. Назови её, например, 25.12.2026.", "Назови дату, например двадцать пятое двенадцатого две тысячи двадцать шестого года.")
+        val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
+        val formatted = date.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("ru")))
+        return outcome(true, "$formatted — $weekday.", "$formatted — $weekday.")
+    }
+
+    private fun parseNaturalDate(raw: String): LocalDate? {
+        val value = raw.trim().lowercase(Locale.ROOT).replace('ё', 'е')
+        val today = LocalDate.now()
+        when (value) {
+            "сегодня" -> return today
+            "завтра" -> return today.plusDays(1)
+            "послезавтра" -> return today.plusDays(2)
+            "вчера" -> return today.minusDays(1)
+        }
+        runCatching { LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()?.let { return it }
+        val russianDate = DateTimeFormatter.ofPattern("d.M.uuuu", Locale.ROOT)
+        runCatching { LocalDate.parse(value, russianDate) }.getOrNull()?.let { return it }
+        val shortDate = Regex("""(\d{1,2})\.(\d{1,2})""").matchEntire(value) ?: return null
+        val day = shortDate.groupValues[1].toIntOrNull() ?: return null
+        val month = shortDate.groupValues[2].toIntOrNull() ?: return null
+        return runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+    }
+
+    private fun calculate(rawExpression: String): CommandOutcome {
+        val result = ArithmeticExpressionParser().evaluate(rawExpression)
+            ?: return outcome(true, "Не удалось разобрать пример.", "Не понял пример. Скажи его ещё раз.")
+        val formatted = java.math.BigDecimal.valueOf(result).stripTrailingZeros().toPlainString()
+        val spoken = formatted.replace('.', ',')
+        return outcome(true, "Ответ: $formatted.", "Получается $spoken.")
+    }
+
+    private fun randomNumber(rawRange: String): CommandOutcome {
+        val match = Regex("""(-?\d+)\s+(?:до|и)\s+(-?\d+)""").find(rawRange)
+            ?: return outcome(true, "Назови диапазон, например от 1 до 100.", "Назови диапазон, например от одного до ста.")
+        val first = match.groupValues[1].toIntOrNull()
+        val second = match.groupValues[2].toIntOrNull()
+        if (first == null || second == null || first > second ||
+            first < -1_000_000_000 || second > 1_000_000_000) {
+            return outcome(true, "Диапазон некорректен. Минимум должен быть не больше максимума.", "Проверь границы диапазона.")
+        }
+        val value = Random.nextInt(first, second + 1)
+        return outcome(true, "Случайное число: $value.", "Случайное число — $value.")
+    }
+
+    private fun setVolumePercent(rawPercent: String): CommandOutcome {
+        val percent = numberParser.parseNumber(rawPercent)?.toInt()
+            ?: return outcome(true, "Не понял процент громкости.", "Назови громкость от нуля до ста процентов.")
+        if (percent !in 0..100) {
+            return outcome(true, "Громкость должна быть от 0 до 100 процентов.", "Назови значение от нуля до ста процентов.")
+        }
+        return try {
+            val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val target = (max * percent / 100.0).roundToInt().coerceIn(0, max)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            outcome(true, "Громкость установлена на $percent%.", "Установил громкость на $percent процентов.")
+        } catch (_: SecurityException) {
+            outcome(false, "Система запретила изменение громкости.", "Не удалось изменить громкость.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось установить громкость.", "Не получилось установить громкость.")
+        }
     }
 
     private fun setTimer(seconds: Long): CommandOutcome {
@@ -237,7 +412,7 @@ class LocalCommandEngine(context: Context) {
         var value = Normalizer.normalize(raw, Normalizer.Form.NFKC)
             .lowercase(Locale.ROOT)
             .replace('ё', 'е')
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}+*/%().,\\-\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         value = value.replace(Regex("\\bэй\\s+(?:баз|бас)\\b"), " ")
