@@ -111,6 +111,13 @@ class AndroidSpeechOutput(context: Context) {
                     else engineLabel = "TTS недоступен"
                     return@OnInitListener
                 }
+                if (engineName == null && !rhVoiceChecked) {
+                    val defaultInfo = active.engines.firstOrNull { it.name == active.defaultEngine }
+                    if (defaultInfo != null &&
+                        (defaultInfo.name.contains("ruvoice", true) || defaultInfo.label.contains("ruvoice", true))) {
+                        autoFallbackToRhVoice = true
+                    }
+                }
 
                 var languageResult = active.setLanguage(Locale("ru", "RU"))
                 if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
