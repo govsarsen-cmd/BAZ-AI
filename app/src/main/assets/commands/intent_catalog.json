@@ -786,5 +786,47 @@
       "выключи музыку",
       "останови воспроизведение"
     ]
+  },
+  {
+    "id": "SEEK_RELATIVE_FORWARD",
+    "handler": "SEEK_RELATIVE",
+    "patterns": [
+      "перемотай вперед на {duration}",
+      "вперед на {duration}",
+      "промотай вперед на {duration}"
+    ]
+  },
+  {
+    "id": "SEEK_RELATIVE_BACKWARD",
+    "handler": "SEEK_RELATIVE",
+    "patterns": [
+      "перемотай назад на {duration}",
+      "назад на {duration}",
+      "промотай назад на {duration}"
+    ]
+  },
+  {
+    "id": "SEEK_ABSOLUTE",
+    "handler": "SEEK_ABSOLUTE",
+    "patterns": [
+      "перемотай на {position}",
+      "перейди на {position}"
+    ]
+  },
+  {
+    "id": "MEDIA_SPEED_SET",
+    "handler": "MEDIA_SPEED_SET",
+    "patterns": [
+      "скорость плеера в {factor} раза быстрее",
+      "в {factor} раза быстрее"
+    ]
+  },
+  {
+    "id": "TTS_RATE_SET",
+    "handler": "TTS_RATE_SET",
+    "patterns": [
+      "говори в {factor} раза быстрее",
+      "скорость речи в {factor} раза быстрее"
+    ]
   }
 ]
