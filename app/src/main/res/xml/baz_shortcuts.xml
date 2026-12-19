@@ -9,7 +9,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.bazassistant.app"
-            android:targetClass="com.bazassistant.app.DeveloperActivity" />
+            android:targetClass="com.bazassistant.app.MainActivity" />
         <categories android:name="android.shortcut.conversation" />
     </shortcut>
 </shortcuts>
