@@ -13,7 +13,6 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
-import android.support.v4.media.session.MediaSessionCompat
 import android.util.Log
 import com.bazassistant.app.MainActivity
 import com.bazassistant.app.R
