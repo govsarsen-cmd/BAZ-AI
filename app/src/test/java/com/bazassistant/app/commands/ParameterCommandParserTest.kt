@@ -41,6 +41,6 @@ class ParameterCommandParserTest {
     }
 
     @Test fun rejectsUnsupportedSpeechRate() {
-        assertEquals(null, parser.parse("говори в четыре раза быстрее"))
+        assertTrue(parser.parse("говори в четыре раза быстрее") == null)
     }
 }
