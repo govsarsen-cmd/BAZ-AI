@@ -291,6 +291,7 @@ private fun BazRoot(
                 onToggleDebug = onToggleDebug,
                 onSubmitText = onSubmitText,
                 onCancelRequest = onCancelRequest,
+                onInstallModel = onInstallModel,
                 onCommands = { onCommandsOpen(true) },
                 onSettings = { onPage(BazPage.SETTINGS) },
                 onMusic = onMusic,
@@ -365,6 +366,7 @@ private fun HomeScreen(
     onToggleDebug: () -> Unit,
     onSubmitText: (String) -> Unit,
     onCancelRequest: () -> Unit,
+    onInstallModel: () -> Unit,
     onCommands: () -> Unit,
     onSettings: () -> Unit,
     onMusic: () -> Unit,
@@ -960,7 +962,7 @@ private fun OnboardingScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        BazOrb(OrbState.IDLE, Modifier.size(190.dp), reduceMotion = reduceMotion)
+        BazOrb(state = OrbState.IDLE, modifier = Modifier.size(190.dp), reduceMotion = reduceMotion)
         Spacer(Modifier.height(36.dp))
         Text(titles[step], style = MaterialTheme.typography.headlineMedium, lineHeight = 36.sp)
         Spacer(Modifier.height(12.dp))
