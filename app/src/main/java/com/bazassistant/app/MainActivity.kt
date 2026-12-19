@@ -102,6 +102,9 @@ class MainActivity : Activity() {
         root.addView(makeButton("МОИ ГОЛОСОВЫЕ КОМАНДЫ", Color.rgb(91, 82, 176)) {
             startActivity(Intent(this, CustomCommandsActivity::class.java))
         }.withTop(14))
+        root.addView(makeButton("ЦЕНТР УПРАВЛЕНИЯ ТЕЛЕФОНОМ", Color.rgb(55, 102, 160)) {
+            startActivity(Intent(this, SystemControlCenterActivity::class.java))
+        }.withTop(14))
         root.addView(makeButton("ГОЛОСОВОЙ РЕЖИМ · STAGE 5", Color.rgb(32, 132, 108)) {
             startActivity(Intent(this, VoiceLoopActivity::class.java))
         }.withTop(14))
