@@ -33,6 +33,7 @@ object PerfMonitor {
     )
 
     data class Percentiles(val count: Int, val p50Ms: Double, val p95Ms: Double)
+    data class CsvRecord(val route: String, val relativeTimesMs: Map<String, Double>)
 
     fun initialize(context: Context) {
         appVersion = runCatching {
@@ -52,6 +53,7 @@ object PerfMonitor {
     fun mark(event: String) = synchronized(lock) {
         if (event !in eventOrder) return
         val trace = active ?: return
+        if (event.startsWith("ai_") && trace.route != "cloud") return
         trace.marks.putIfAbsent(event, SystemClock.elapsedRealtimeNanos())
         if (event == "tts_first_audio") finishLocked()
     }
@@ -90,17 +92,24 @@ object PerfMonitor {
     }
 
     fun csv(): String = synchronized(lock) {
+        val records = completed.map { trace ->
+            val origin = trace.marks["speech_end"] ?: trace.startedAtNanos
+            CsvRecord(trace.route, trace.marks.mapValues { (_, time) -> (time - origin) / 1_000_000.0 })
+        }
+        formatCsv(records, appVersion, MODEL_NAME)
+    }
+
+    fun formatCsv(records: List<CsvRecord>, version: String, model: String): String {
         val columns = listOf("route", "app_version", "asr_model") + eventOrder.map { "${it}_ms" }
-        buildString {
-            append(columns.joinToString(",")).append('\n')
-            completed.forEach { trace ->
-                val origin = trace.marks["speech_end"] ?: trace.startedAtNanos
-                val fields = mutableListOf(trace.route, csvCell(appVersion), csvCell(MODEL_NAME))
+        return buildString {
+            append(columns.joinToString(",")).append('\\n')
+            records.forEach { record ->
+                val fields = mutableListOf(record.route, csvCell(version), csvCell(model))
                 eventOrder.forEach { event ->
-                    val time = trace.marks[event]
-                    fields += if (time == null) "" else String.format(Locale.US, "%.3f", (time - origin) / 1_000_000.0)
+                    val value = record.relativeTimesMs[event]
+                    fields += if (value == null) "" else String.format(Locale.US, "%.3f", value)
                 }
-                append(fields.joinToString(",")).append('\n')
+                append(fields.joinToString(",")).append('\\n')
             }
         }
     }
