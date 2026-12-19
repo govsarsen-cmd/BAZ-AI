@@ -159,6 +159,7 @@ class VoiceLoopActivity : Activity() {
             startActivity(Intent(this, AiSettingsActivity::class.java))
         }, topParams(8))
         root.addView(makeButton("ЭКСПОРТ МЕТРИК CSV") { PerfMonitor.exportAndShare(this) }, topParams(8))
+        root.addView(makeButton("P50 / P95 · СТАТИСТИКА") { AlertDialog.Builder(this).setTitle("BAZ Performance").setMessage(PerfMonitor.report()).setPositiveButton("Закрыть", null).show() }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
             aiHistory.clear()
             interpretationText.text = "Контекст разговора очищен."
