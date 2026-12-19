@@ -295,7 +295,7 @@ private fun HomeScreen(
             }
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StateChip(if (modelMissing) "Модель не загружена" else "Распознавание готово", !modelMissing && !hasError)
+                StateChip(if (modelLoading) "Загрузка модели" else if (modelMissing) "Модель не загружена" else "Распознавание готово", !modelMissing && !hasError)
                 StateChip(if (cloudAllowed) "Облачный ИИ: вкл" else "Облачный ИИ: выкл", cloudAllowed)
             }
             Spacer(Modifier.height(20.dp))
@@ -388,6 +388,7 @@ private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion:
             OrbState.IDLE -> 1f
             OrbState.LISTENING -> 1.09f
             OrbState.THINKING -> 0.96f
+            OrbState.LOADING -> 1.02f
             OrbState.SPEAKING -> 1.04f
             OrbState.ERROR -> 0.94f
         },
@@ -398,6 +399,7 @@ private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion:
         OrbState.IDLE -> listOf(Color(0xFF83C9FF), Color(0xFF2878F0), Color(0xFFB2A2FF))
         OrbState.LISTENING -> listOf(Color(0xFF55D8D0), Color(0xFF168DCE), Color(0xFF6D8EFF))
         OrbState.THINKING -> listOf(Color(0xFF9B8BFF), Color(0xFF4779E8), Color(0xFF70C6FF))
+        OrbState.LOADING -> listOf(Color(0xFF70C6FF), Color(0xFF2878F0), Color(0xFF9B8BFF))
         OrbState.SPEAKING -> listOf(Color(0xFF62D7B2), Color(0xFF3188E8), Color(0xFF8A9BFF))
         OrbState.ERROR -> listOf(Color(0xFFFF9A8D), Color(0xFFE65362), Color(0xFFB77AFF))
     }
