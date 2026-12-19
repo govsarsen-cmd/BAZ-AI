@@ -17,6 +17,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -600,7 +602,19 @@ private fun BazOrb(
     val orbBrush = if (cleanStyle) Brush.linearGradient(colors) else Brush.linearGradient(
         listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer)
     )
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(
+        modifier.semantics {
+            contentDescription = when (state) {
+                OrbState.IDLE -> "БАЗ готов"
+                OrbState.LISTENING -> "БАЗ слушает"
+                OrbState.THINKING -> "БАЗ обрабатывает запрос"
+                OrbState.LOADING -> "БАЗ загружает модель"
+                OrbState.SPEAKING -> "БАЗ отвечает"
+                OrbState.ERROR -> "Ошибка БАЗ"
+            }
+        },
+        contentAlignment = Alignment.Center
+    ) {
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             drawCircle(
@@ -958,7 +972,7 @@ private fun OnboardingScreen(
         "Облачный ИИ может отвечать на вопросы. В сеть отправляется только текст и только после твоего согласия."
     )
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 34.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
