@@ -611,7 +611,10 @@ class MainActivity : Activity() {
         chatInput = input
         composer.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         composer.addView(iconButton("◉") {
-            open(VoiceLoopActivity::class.java)
+            val voiceIntent = Intent(this, VoiceLoopActivity::class.java).apply {
+                putExtra(VoiceLoopActivity.EXTRA_RETURN_TRANSCRIPT, true)
+            }
+            startActivityForResult(voiceIntent, REQUEST_CHAT_VOICE)
         }, LinearLayout.LayoutParams(dp(42), dp(44)))
         composer.addView(iconButton("↑") {
             val value = input.text.toString()
@@ -1427,6 +1430,13 @@ class MainActivity : Activity() {
     @Deprecated("Uses ACTION_OPEN_DOCUMENT for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CHAT_VOICE) {
+            val recognized = data?.getStringExtra(VoiceLoopActivity.EXTRA_RECOGNIZED_TEXT).orEmpty()
+            if (resultCode == RESULT_OK && recognized.isNotBlank()) {
+                sendChatMessage(recognized)
+            }
+            return
+        }
         if (requestCode == REQUEST_WALLPAPER && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             try {
@@ -1447,6 +1457,7 @@ class MainActivity : Activity() {
         private const val KEY_TAB = "selected_tab"
         private const val KEY_DEV_MODE = "developer_mode_enabled"
         private const val REQUEST_WALLPAPER = 9201
+        private const val REQUEST_CHAT_VOICE = 9202
         private const val VOICE_PREFS = "baz_voice_preferences"
         private const val SPEECH_RATE_KEY = "speech_rate"
         private const val CHAT_SYSTEM_PROMPT =
