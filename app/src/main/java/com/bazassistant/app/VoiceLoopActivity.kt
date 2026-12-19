@@ -541,7 +541,7 @@ class VoiceLoopActivity : Activity() {
                             vad.pop()
                             if (segment.samples.isNotEmpty()) {
                                 speechSamples = segment.samples
-                                PerfMonitor.begin("local"); PerfMonitor.mark("vad_segment")
+                                PerfMonitor.begin("local"); PerfMonitor.mark("speech_end"); PerfMonitor.mark("vad_segment")
                                 isListening = false
                                 break
                             }
@@ -589,7 +589,6 @@ class VoiceLoopActivity : Activity() {
             }
             return
         }
-        PerfMonitor.mark("speech_end")
         recognizeAndInterpret(samples)
     }
 
