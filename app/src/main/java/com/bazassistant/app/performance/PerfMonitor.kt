@@ -115,7 +115,7 @@ object PerfMonitor {
     fun formatCsv(records: List<CsvRecord>, version: String, model: String): String {
         val columns = listOf("route", "app_version", "asr_model") + eventOrder.map { "${it}_ms" }
         return buildString {
-            append(columns.joinToString(",")).append('\\n')
+            append(columns.joinToString(",")).append('\n')
             records.forEach { record ->
                 val fields = mutableListOf(record.route, csvCell(version), csvCell(model))
                 eventOrder.forEach { event ->
