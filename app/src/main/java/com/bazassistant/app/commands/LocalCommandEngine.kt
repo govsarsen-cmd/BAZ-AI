@@ -1,12 +1,25 @@
 package com.bazassistant.app.commands
 
 import android.content.Context
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.provider.AlarmClock
+import android.provider.Settings
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import kotlin.random.Random
+import kotlin.math.roundToInt
 import java.text.Normalizer
 import java.util.Locale
 
@@ -22,6 +35,95 @@ data class CommandOutcome(
  */
 class LocalCommandEngine(context: Context) {
     private val appContext = context.applicationContext
+    private val numberParser = NumberParser()
+    private val appResolver = AppResolver(appContext)
+    private val notesStore = LocalNotesStore(appContext)
+    private val reminderScheduler = LocalReminderScheduler(appContext)
+    private val stopwatchStore = LocalStopwatchStore(appContext)
+    private val routineStore = LocalRoutineStore(appContext)
+    private val customVoiceCommandStore = CustomVoiceCommandStore(appContext)
+    private val customCommandExecution = ThreadLocal.withInitial { false }
+    private val customActionAllowlist = setOf(
+        "TIMER_START", "TORCH_ON", "TORCH_OFF", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_SET",
+        "APP_LAUNCH", "OPEN_SETTINGS", "OPEN_WIFI_SETTINGS", "OPEN_BLUETOOTH_SETTINGS",
+        "OPEN_DISPLAY_SETTINGS", "OPEN_BATTERY_SETTINGS", "BATTERY_STATUS", "STORAGE_STATUS",
+        "DEVICE_INFO", "DATE_TODAY", "TIME_NOW", "DATE_ADD_DAYS", "WEEKDAY_QUERY",
+        "CALCULATE", "RANDOM_NUMBER"
+    )
+    private val intentCatalog by lazy {
+        runCatching { IntentCatalog.fromAssets(appContext) }.getOrNull()
+    }
+    private val commandHandlers = CommandHandlerRegistry().apply {
+        register("TIMER_START") { match ->
+            val seconds = numberParser.parseDurationSeconds(match.slots["duration"] ?: match.normalizedText)
+            if (seconds == null) {
+                outcome(true, "Не понял длительность таймера.", "На какое время поставить таймер?")
+            } else {
+                setTimer(seconds)
+            }
+        }
+        register("TORCH_ON") { setFlashlight(true) }
+        register("TORCH_OFF") { setFlashlight(false) }
+        register("VOLUME_DOWN") { adjustVolume(true) }
+        register("VOLUME_UP") { adjustVolume(false) }
+        register("APP_LAUNCH") { match ->
+            val query = match.slots["app"].orEmpty()
+            val app = appResolver.resolve(query)
+            when {
+                query.isBlank() -> outcome(true, "Не указано приложение.", "Какое приложение открыть?")
+                app == null -> outcome(true, "Не нашёл приложение «$query».", "Не нашёл приложение $query. Назови его точнее.")
+                appResolver.launch(app) -> outcome(true, "Открываю ${app.label}.", "Открываю ${app.label}.")
+                else -> outcome(false, "Не удалось открыть ${app.label}.", "Не удалось открыть ${app.label}.")
+            }
+        }
+        register("VOLUME_SET") { match -> setVolumePercent(match.slots["level"].orEmpty()) }
+        register("OPEN_SETTINGS") { openSystemSettings(Settings.ACTION_SETTINGS, "системные настройки") }
+        register("OPEN_WIFI_SETTINGS") { openSystemSettings(Settings.ACTION_WIFI_SETTINGS, "настройки Wi-Fi") }
+        register("OPEN_BLUETOOTH_SETTINGS") { openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS, "настройки Bluetooth") }
+        register("OPEN_DISPLAY_SETTINGS") { openSystemSettings(Settings.ACTION_DISPLAY_SETTINGS, "настройки экрана") }
+        register("OPEN_BATTERY_SETTINGS") { openSystemSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS, "настройки батареи") }
+        register("BATTERY_STATUS") { batteryStatus() }
+        register("STORAGE_STATUS") { storageStatus() }
+        register("DEVICE_INFO") { deviceInfo() }
+        register("DATE_TODAY") { dateToday() }
+        register("TIME_NOW") { timeNow() }
+        register("DATE_ADD_DAYS") { match -> addDays(match.slots["days"].orEmpty()) }
+        register("WEEKDAY_QUERY") { match -> weekdayFor(match.slots["date"].orEmpty()) }
+        register("CALCULATE") { match -> calculate(match.slots["expression"].orEmpty()) }
+        register("RANDOM_NUMBER") { match -> randomNumber(match.slots["range"].orEmpty()) }
+        register("NOTE_CREATE") { match -> createNote(match.slots["title"].orEmpty(), match.slots["content"].orEmpty()) }
+        register("NOTE_APPEND") { match -> appendNote(match.slots["title"].orEmpty(), match.slots["content"].orEmpty()) }
+        register("NOTE_SEARCH") { match -> searchNotes(match.slots["query"].orEmpty()) }
+        register("NOTE_READ") { match -> readNote(match.slots["title"].orEmpty()) }
+        register("NOTE_LIST") { listNotes() }
+        register("NOTE_DELETE") { match -> requestNoteDelete(match.slots["title"].orEmpty()) }
+        register("NOTE_DELETE_CONFIRM") { match -> confirmNoteDelete(match.slots["title"].orEmpty()) }
+        register("NOTE_DELETE_CANCEL") { cancelNoteDelete() }
+        register("REMINDER_SET") { match -> setReminder(match.slots["duration"].orEmpty(), match.slots["message"].orEmpty()) }
+        register("REMINDER_LIST") { listReminders() }
+        register("REMINDER_CANCEL") { match -> cancelReminder(match.slots["id"].orEmpty()) }
+        register("STOPWATCH_START") { startStopwatch() }
+        register("STOPWATCH_STOP") { stopStopwatch() }
+        register("STOPWATCH_LAP") { stopwatchLap() }
+        register("STOPWATCH_RESET") { resetStopwatch() }
+        register("STOPWATCH_STATUS") { stopwatchStatus() }
+        register("ROUTINE_CREATE") { match -> createRoutine(match.slots["name"].orEmpty()) }
+        register("ROUTINE_ADD") { match -> addRoutineStep(match.slots["name"].orEmpty(), match.slots["command"].orEmpty()) }
+        register("ROUTINE_SHOW") { match -> showRoutine(match.slots["name"].orEmpty()) }
+        register("ROUTINE_LIST") { listRoutines() }
+        register("ROUTINE_RUN") { match -> runRoutine(match.slots["name"].orEmpty()) }
+    }
+
+    private fun dispatchCatalog(text: String): CommandOutcome? {
+        val catalog = intentCatalog ?: return null
+        return commandHandlers.dispatch(catalog, text)
+    }
+
+    /** Only allow ordinary, local and reversible actions inside user shortcuts. */
+    fun isAllowedCustomAction(rawText: String): Boolean {
+        val match = intentCatalog?.match(rawText.trim()) ?: return false
+        return match.definition.handler in customActionAllowlist
+    }
 
     fun execute(rawText: String): CommandOutcome {
         val text = normalize(rawText)
@@ -29,6 +131,28 @@ class LocalCommandEngine(context: Context) {
             return outcome(false, "Не расслышал команду. Повтори, пожалуйста.",
                 "Не расслышал команду. Повтори, пожалуйста.")
         }
+
+        if (!customCommandExecution.get()) {
+            val custom = customVoiceCommandStore.findMatching(text)
+            if (custom != null) {
+                customCommandExecution.set(true)
+                try {
+                    val results = custom.steps.map { step -> execute(step) }
+                    val completed = results.count { it.handled }
+                    val details = results.mapIndexed { index, result -> "${index + 1}: ${result.displayText}" }
+                        .joinToString("; ")
+                    return outcome(
+                        true,
+                        "Пользовательская команда «${custom.phrase}»: выполнено $completed из ${results.size}. $details",
+                        "Выполняю команду ${custom.phrase}. Успешно обработано действий: $completed из ${results.size}."
+                    )
+                } finally {
+                    customCommandExecution.set(false)
+                }
+            }
+        }
+
+        dispatchCatalog(text)?.let { return it }
 
         if (text.contains("таймер")) {
             val seconds = parseTimerSeconds(text)
@@ -57,8 +181,8 @@ class LocalCommandEngine(context: Context) {
         }
         if (text.contains("что ты умеешь") || text.contains("какие команды")) {
             return outcome(true,
-                "Сейчас доступны таймер, громкость, фонарик, запуск Telegram, YouTube и SoundCloud, а также короткий диалог.",
-                "Сейчас я умею ставить таймер, включать и выключать фонарик, менять громкость, открывать Telegram, YouTube и SoundCloud, а также отвечать на простые приветствия.")
+                "Доступны таймер, фонарик, громкость, запуск приложений, настройки, батарея и память, дата и время, калькулятор, заметки, напоминания, секундомер и пользовательские сценарии.",
+                "Я умею работать с локальными заметками, напоминаниями, секундомером и сценариями, а также выполнять команды телефона, считать и открывать приложения.")
         }
         if (text == "привет" || text.startsWith("привет ") ||
             text.startsWith("здравствуй") || text.startsWith("доброе утро") ||
@@ -67,8 +191,368 @@ class LocalCommandEngine(context: Context) {
         }
 
         return outcome(false,
-            "Пока не умею выполнять эту команду. Попробуй: «открой Telegram», «поставь таймер на 10 минут» или «сделай тише».",
-            "Пока не умею выполнять эту команду. Попробуй открыть Telegram, поставить таймер или изменить громкость.")
+            "Пока не умею выполнять эту команду. Попробуй: «проверь заряд», «открой настройки Wi-Fi», «посчитай 12 плюс 5» или «поставь таймер на 10 минут».",
+            "Пока не умею выполнять эту команду. Попробуй проверить заряд батареи, открыть настройки, посчитать пример или поставить таймер.")
+    }
+
+    private fun openSystemSettings(action: String, label: String): CommandOutcome {
+        return try {
+            val requested = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val specificAvailable = requested.resolveActivity(appContext.packageManager) != null
+            val intent = if (specificAvailable) {
+                requested
+            } else {
+                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+            if (specificAvailable) {
+                outcome(true, "Открываю $label.", "Открываю $label.")
+            } else {
+                outcome(true, "Отдельный раздел недоступен. Открываю общие системные настройки.", "Открываю общие системные настройки. Раздел $label не найден.")
+            }
+        } catch (_: Exception) {
+            outcome(false, "Не удалось открыть $label.", "Не удалось открыть $label.")
+        }
+    }
+
+    private fun batteryStatus(): CommandOutcome {
+        val battery = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return outcome(false, "Не удалось получить состояние батареи.", "Не удалось проверить заряд батареи.")
+        val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        if (level < 0) return outcome(false, "Состояние батареи недоступно.", "Не удалось определить заряд батареи.")
+        val percent = (level * 100f / scale).roundToInt()
+        val status = when (battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "идёт зарядка"
+            BatteryManager.BATTERY_STATUS_FULL -> "батарея заряжена"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "телефон не подключён к зарядке"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "зарядка не выполняется"
+            else -> "статус зарядки неизвестен"
+        }
+        return outcome(true, "Заряд батареи: $percent%. $status.", "Осталось $percent процентов. $status.")
+    }
+
+    private fun storageStatus(): CommandOutcome {
+        return try {
+            val stats = StatFs(Environment.getDataDirectory().path)
+            val free = stats.availableBytes
+            val total = stats.totalBytes
+            val freeText = formatBytes(free)
+            val totalText = formatBytes(total)
+            outcome(true, "Свободно $freeText из $totalText внутренней памяти.", "Свободно $freeText внутренней памяти.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось проверить свободную память.", "Не удалось проверить свободную память телефона.")
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) String.format(Locale("ru"), "%.1f ГБ", gb)
+        else String.format(Locale("ru"), "%.0f МБ", bytes / (1024.0 * 1024.0))
+    }
+
+    private fun deviceInfo(): CommandOutcome {
+        val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.titlecase(Locale("ru")) }
+        val model = Build.MODEL.orEmpty()
+        val android = Build.VERSION.RELEASE.orEmpty()
+        return outcome(true, "$manufacturer $model · Android $android", "Телефон $manufacturer $model. Версия Android $android.")
+    }
+
+    private fun dateToday(): CommandOutcome {
+        val today = LocalDate.now()
+        val date = today.format(DateTimeFormatter.ofPattern("d MMMM yyyy 'года'", Locale("ru")))
+        val weekday = today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
+        return outcome(true, "Сегодня $date, $weekday.", "Сегодня $date. $weekday.")
+    }
+
+    private fun timeNow(): CommandOutcome {
+        val now = java.time.LocalTime.now()
+        val value = now.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+        return outcome(true, "Сейчас $value.", "Сейчас $value.")
+    }
+
+    private fun addDays(rawDays: String): CommandOutcome {
+        val parsedAmount = numberParser.parseNumber(rawDays)
+        if (parsedAmount == null || parsedAmount % 1.0 != 0.0) {
+            return outcome(true, "Не понял целое количество дней.", "Назови целое число дней.")
+        }
+        val amount = parsedAmount.toLong()
+        if (amount !in 0L..36_500L) {
+            return outcome(true, "Поддерживается диапазон от 0 до 36500 дней.", "Назови число дней от нуля до тридцати шести тысяч пятисот.")
+        }
+        val target = LocalDate.now().plusDays(amount)
+        val date = target.format(DateTimeFormatter.ofPattern("d MMMM yyyy 'года'", Locale("ru")))
+        val weekday = target.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
+        return outcome(true, "Через $amount дн. будет $date, $weekday.", "Через $amount дней будет $date. $weekday.")
+    }
+
+    private fun weekdayFor(rawDate: String): CommandOutcome {
+        val date = parseNaturalDate(rawDate)
+            ?: return outcome(true, "Не понял дату. Назови её, например, 25.12.2026.", "Назови дату, например двадцать пятое двенадцатого две тысячи двадцать шестого года.")
+        val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ru"))
+        val formatted = date.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("ru")))
+        return outcome(true, "$formatted — $weekday.", "$formatted — $weekday.")
+    }
+
+    private fun parseNaturalDate(raw: String): LocalDate? {
+        val value = raw.trim().lowercase(Locale.ROOT).replace('ё', 'е')
+        val today = LocalDate.now()
+        when (value) {
+            "сегодня" -> return today
+            "завтра" -> return today.plusDays(1)
+            "послезавтра" -> return today.plusDays(2)
+            "вчера" -> return today.minusDays(1)
+        }
+        runCatching { LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()?.let { return it }
+        val russianDate = DateTimeFormatter.ofPattern("d.M.uuuu", Locale.ROOT)
+        runCatching { LocalDate.parse(value, russianDate) }.getOrNull()?.let { return it }
+        val shortDate = Regex("""(\d{1,2})\.(\d{1,2})""").matchEntire(value) ?: return null
+        val day = shortDate.groupValues[1].toIntOrNull() ?: return null
+        val month = shortDate.groupValues[2].toIntOrNull() ?: return null
+        return runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+    }
+
+    private fun calculate(rawExpression: String): CommandOutcome {
+        val result = ArithmeticExpressionParser().evaluate(rawExpression)
+            ?: return outcome(true, "Не удалось разобрать пример.", "Не понял пример. Скажи его ещё раз.")
+        val formatted = java.math.BigDecimal.valueOf(result).stripTrailingZeros().toPlainString()
+        val spoken = formatted.replace('.', ',')
+        return outcome(true, "Ответ: $formatted.", "Получается $spoken.")
+    }
+
+    private fun randomNumber(rawRange: String): CommandOutcome {
+        val match = Regex("""(.+?)\s+(?:до|и)\s+(.+)""").matchEntire(rawRange.trim())
+            ?: return outcome(true, "Назови диапазон, например от 1 до 100.", "Назови диапазон, например от одного до ста.")
+        val firstValue = numberParser.parseNumber(match.groupValues[1])
+        val secondValue = numberParser.parseNumber(match.groupValues[2])
+        if (firstValue == null || secondValue == null ||
+            firstValue % 1.0 != 0.0 || secondValue % 1.0 != 0.0) {
+            return outcome(true, "Границы диапазона должны быть целыми числами.", "Назови целые числа для диапазона.")
+        }
+        val first = firstValue.toLong()
+        val second = secondValue.toLong()
+        if (first > second || first < -1_000_000_000L || second > 1_000_000_000L) {
+            return outcome(true, "Диапазон некорректен. Минимум должен быть не больше максимума.", "Проверь границы диапазона.")
+        }
+        val value = Random.nextLong(first, second + 1L)
+        return outcome(true, "Случайное число: $value.", "Случайное число — $value.")
+    }
+
+    private fun setVolumePercent(rawPercent: String): CommandOutcome {
+        val percent = numberParser.parseNumber(rawPercent)?.toInt()
+            ?: return outcome(true, "Не понял процент громкости.", "Назови громкость от нуля до ста процентов.")
+        if (percent !in 0..100) {
+            return outcome(true, "Громкость должна быть от 0 до 100 процентов.", "Назови значение от нуля до ста процентов.")
+        }
+        return try {
+            val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val target = (max * percent / 100.0).roundToInt().coerceIn(0, max)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            outcome(true, "Громкость установлена на $percent%.", "Установил громкость на $percent процентов.")
+        } catch (_: SecurityException) {
+            outcome(false, "Система запретила изменение громкости.", "Не удалось изменить громкость.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось установить громкость.", "Не получилось установить громкость.")
+        }
+    }
+
+    private fun createNote(title: String, content: String): CommandOutcome {
+        if (notesStore.create(title, content)) {
+            return outcome(true, "Заметка «$title» сохранена на этом устройстве.", "Сохранил заметку $title.")
+        }
+        return outcome(true, "Не удалось создать заметку. Проверь название, текст или лимит заметок.", "Не получилось создать заметку. Возможно, заметка с таким названием уже существует.")
+    }
+
+    private fun appendNote(title: String, content: String): CommandOutcome {
+        return if (notesStore.append(title, content)) {
+            outcome(true, "Добавил текст в заметку «$title».", "Добавил запись в заметку $title.")
+        } else {
+            outcome(true, "Не нашёл заметку или достигнут лимит текста.", "Не удалось дополнить заметку. Проверь её название.")
+        }
+    }
+
+    private fun searchNotes(query: String): CommandOutcome {
+        val matches = notesStore.search(query)
+        if (matches.isEmpty()) return outcome(true, "По запросу «$query» заметок не найдено.", "Не нашёл заметок по запросу $query.")
+        val preview = matches.take(5).joinToString("; ") { it.title }
+        return outcome(true, "Найдено заметок: ${matches.size}. $preview.", "Нашёл ${matches.size} заметок: $preview.")
+    }
+
+    private fun readNote(title: String): CommandOutcome {
+        val note = notesStore.findExact(title)
+            ?: return outcome(true, "Заметка «$title» не найдена.", "Не нашёл заметку $title.")
+        val text = note.body.take(1_000)
+        val suffix = if (note.body.length > 1_000) " Текст сокращён, потому что заметка длинная." else ""
+        return outcome(true, "Заметка «${note.title}»: $text$suffix", "Заметка ${note.title}. $text$suffix")
+    }
+
+    private fun listNotes(): CommandOutcome {
+        val notes = notesStore.list()
+        if (notes.isEmpty()) return outcome(true, "Заметок пока нет.", "У тебя пока нет заметок.")
+        val titles = notes.take(10).joinToString("; ") { it.title }
+        return outcome(true, "Сохранено заметок: ${notes.size}. $titles.", "У тебя ${notes.size} заметок: $titles.")
+    }
+
+    private fun requestNoteDelete(title: String): CommandOutcome {
+        if (notesStore.findExact(title) == null) {
+            return outcome(true, "Заметка «$title» не найдена.", "Не нашёл заметку $title.")
+        }
+        notesStore.requestDelete(title)
+        return outcome(true,
+            "Для удаления скажи: «подтверди удаление заметки $title». Подтверждение действует одну минуту.",
+            "Удалить заметку $title? Для подтверждения скажи: подтверди удаление заметки $title.")
+    }
+
+    private fun confirmNoteDelete(title: String): CommandOutcome {
+        return if (notesStore.confirmPendingDelete(title)) {
+            outcome(true, "Заметка «$title» удалена.", "Удалил заметку $title.")
+        } else {
+            outcome(true, "Подтверждение не найдено или устарело. Сначала попроси удалить заметку.", "Подтверждение удаления истекло. Повтори команду удаления.")
+        }
+    }
+
+    private fun cancelNoteDelete(): CommandOutcome {
+        notesStore.clearPendingDelete()
+        return outcome(true, "Удаление заметки отменено.", "Хорошо, не удаляю заметку.")
+    }
+
+    private fun setReminder(rawDuration: String, message: String): CommandOutcome {
+        val seconds = numberParser.parseDurationSeconds(rawDuration)
+            ?: return outcome(true, "Не понял срок напоминания.", "Скажи, например: напомни через десять минут о встрече.")
+        if (message.isBlank()) return outcome(true, "Не указан текст напоминания.", "Что нужно напомнить?")
+        val reminder = reminderScheduler.scheduleAfter(seconds, message)
+            ?: return outcome(true, "Не удалось создать напоминание. Срок должен быть от 5 секунд до 24 часов.", "Срок напоминания должен быть от пяти секунд до двадцати четырёх часов.")
+        val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT, Locale.getDefault())
+            .format(java.util.Date(reminder.triggerAtMillis))
+        val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val permissionGranted = Build.VERSION.SDK_INT < 33 ||
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val notificationsEnabled = notificationManager.areNotificationsEnabled() && permissionGranted
+        val note = if (notificationsEnabled) " Уведомления включены." else " Разреши уведомления БАЗ в настройках Android, чтобы увидеть напоминание."
+        return outcome(true,
+            "Напоминание №${reminder.id} сохранено примерно на $time.$note",
+            "Хорошо, напомню: $message. Ориентировочно $time.$note")
+    }
+
+    private fun listReminders(): CommandOutcome {
+        val reminders = reminderScheduler.list().sortedBy { it.triggerAtMillis }
+        if (reminders.isEmpty()) return outcome(true, "Активных напоминаний нет.", "У тебя нет активных напоминаний.")
+        val summary = reminders.take(8).joinToString("; ") { reminder ->
+            val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT, Locale.getDefault())
+                .format(java.util.Date(reminder.triggerAtMillis))
+            "№${reminder.id}: ${reminder.message}, $time"
+        }
+        return outcome(true, "Активных напоминаний: ${reminders.size}. $summary.", "Активных напоминаний: ${reminders.size}. $summary.")
+    }
+
+    private fun cancelReminder(rawId: String): CommandOutcome {
+        val parsed = numberParser.parseNumber(rawId)?.toInt()
+            ?: return outcome(true, "Не понял номер напоминания.", "Назови номер напоминания.")
+        return if (reminderScheduler.cancel(parsed)) {
+            outcome(true, "Напоминание №$parsed отменено.", "Отменил напоминание номер $parsed.")
+        } else {
+            outcome(true, "Напоминание №$parsed не найдено.", "Не нашёл напоминание номер $parsed.")
+        }
+    }
+
+    private fun startStopwatch(): CommandOutcome {
+        return if (stopwatchStore.start()) {
+            outcome(true, "Секундомер запущен.", "Запустил секундомер.")
+        } else {
+            outcome(true, "Секундомер уже работает. ${formatStopwatch(stopwatchStore.snapshot().elapsedMs)}.", "Секундомер уже запущен.")
+        }
+    }
+
+    private fun stopStopwatch(): CommandOutcome {
+        val elapsed = stopwatchStore.stop()
+            ?: return outcome(true, "Секундомер не запущен.", "Секундомер сейчас остановлен.")
+        return outcome(true, "Секундомер остановлен: ${formatStopwatch(elapsed)}.", "Остановил секундомер. Прошло ${formatStopwatch(elapsed)}.")
+    }
+
+    private fun stopwatchLap(): CommandOutcome {
+        val elapsed = stopwatchStore.lap()
+            ?: return outcome(true, "Секундомер остановлен или достигнут лимит кругов.", "Сначала запусти секундомер.")
+        val number = stopwatchStore.snapshot().laps.size
+        return outcome(true, "Круг $number: ${formatStopwatch(elapsed)}.", "Круг $number — ${formatStopwatch(elapsed)}.")
+    }
+
+    private fun resetStopwatch(): CommandOutcome {
+        stopwatchStore.reset()
+        return outcome(true, "Секундомер сброшен.", "Сбросил секундомер.")
+    }
+
+    private fun stopwatchStatus(): CommandOutcome {
+        val snapshot = stopwatchStore.snapshot()
+        val state = if (snapshot.running) "работает" else "остановлен"
+        return outcome(true, "Секундомер $state: ${formatStopwatch(snapshot.elapsedMs)}. Кругов: ${snapshot.laps.size}.",
+            "Секундомер $state. Прошло ${formatStopwatch(snapshot.elapsedMs)}. Кругов: ${snapshot.laps.size}.")
+    }
+
+    private fun formatStopwatch(milliseconds: Long): String {
+        val totalSeconds = milliseconds / 1_000L
+        val hours = totalSeconds / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        val centiseconds = (milliseconds % 1_000L) / 10L
+        return if (hours > 0L) String.format(Locale.ROOT, "%d:%02d:%02d.%02d", hours, minutes, seconds, centiseconds)
+        else String.format(Locale.ROOT, "%02d:%02d.%02d", minutes, seconds, centiseconds)
+    }
+
+    private fun createRoutine(name: String): CommandOutcome {
+        return if (routineStore.create(name)) {
+            outcome(true, "Сценарий «$name» создан. Теперь добавляй команды: «добавь в сценарий $name команду включи фонарик».",
+                "Создал сценарий $name. Теперь добавляй в него команды.")
+        } else {
+            outcome(true, "Не удалось создать сценарий. Проверь название или лимит сценариев.", "Не получилось создать сценарий. Возможно, такое название уже есть.")
+        }
+    }
+
+    private fun addRoutineStep(name: String, command: String): CommandOutcome {
+        val matched = intentCatalog?.match(command)
+        val allowed = setOf(
+            "TIMER_START", "TORCH_ON", "TORCH_OFF", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_SET",
+            "APP_LAUNCH", "OPEN_SETTINGS", "OPEN_WIFI_SETTINGS", "OPEN_BLUETOOTH_SETTINGS",
+            "OPEN_DISPLAY_SETTINGS", "OPEN_BATTERY_SETTINGS", "BATTERY_STATUS", "STORAGE_STATUS",
+            "DEVICE_INFO", "DATE_TODAY", "TIME_NOW", "DATE_ADD_DAYS", "WEEKDAY_QUERY",
+            "CALCULATE", "RANDOM_NUMBER"
+        )
+        if (matched == null || matched.definition.handler !in allowed) {
+            return outcome(true, "Эта команда пока не разрешена внутри сценариев. Добавляй только поддерживаемые локальные действия.",
+                "Эту команду нельзя добавить в сценарий. Выбери обычную локальную команду БАЗ.")
+        }
+        return if (routineStore.addStep(name, command)) {
+            outcome(true, "Команда добавлена в сценарий «$name».", "Добавил команду в сценарий $name.")
+        } else {
+            outcome(true, "Не удалось добавить команду. Проверь название сценария и лимит в шесть шагов.",
+                "Не удалось добавить команду. Возможно, сценарий не найден или уже содержит шесть шагов.")
+        }
+    }
+
+    private fun showRoutine(name: String): CommandOutcome {
+        val routine = routineStore.find(name)
+            ?: return outcome(true, "Сценарий «$name» не найден.", "Не нашёл сценарий $name.")
+        if (routine.steps.isEmpty()) return outcome(true, "В сценарии «$name» пока нет команд.", "Сценарий $name пока пуст.")
+        val steps = routine.steps.mapIndexed { index, command -> "${index + 1}. $command" }.joinToString("; ")
+        return outcome(true, "Сценарий «$name»: $steps.", "Сценарий $name. $steps.")
+    }
+
+    private fun listRoutines(): CommandOutcome {
+        val routines = routineStore.list()
+        if (routines.isEmpty()) return outcome(true, "Сценариев пока нет.", "Ты ещё не создал сценарии.")
+        val names = routines.joinToString("; ") { "${it.name}, команд: ${it.steps.size}" }
+        return outcome(true, "Сценарии: $names.", "Сценарии: $names.")
+    }
+
+    private fun runRoutine(name: String): CommandOutcome {
+        val routine = routineStore.find(name)
+            ?: return outcome(true, "Сценарий «$name» не найден.", "Не нашёл сценарий $name.")
+        if (routine.steps.isEmpty()) return outcome(true, "Сценарий пустой. Сначала добавь команды.", "Сценарий пустой. Сначала добавь в него команды.")
+        val results = routine.steps.map { command -> execute(command) }
+        val completed = results.count { it.handled }
+        val summary = results.mapIndexed { index, result -> "${index + 1}: ${result.displayText}" }.joinToString("; ")
+        return outcome(true, "Сценарий «$name» выполнен: $completed из ${results.size}. $summary",
+            "Сценарий $name выполнен. Успешно обработано команд: $completed из ${results.size}.")
     }
 
     private fun setTimer(seconds: Long): CommandOutcome {
@@ -183,17 +667,8 @@ class LocalCommandEngine(context: Context) {
     }
 
     private fun requestedApp(text: String): Pair<String, String>? {
-        val hasOpenVerb = listOf("открой", "запусти", "включи", "покажи").any { text.contains(it) }
-        if (!hasOpenVerb) return null
-        return when {
-            text.contains("telegram") || text.contains("телеграм") ->
-                "Telegram" to "org.telegram.messenger"
-            text.contains("soundcloud") || text.contains("саундклауд") || text.contains("саунд клауд") ->
-                "SoundCloud" to "com.soundcloud.android"
-            text.contains("youtube") || text.contains("ютуб") ->
-                "YouTube" to "com.google.android.youtube"
-            else -> null
-        }
+        val app = appResolver.resolveFromCommand(text) ?: return null
+        return app.label to app.packageName
     }
 
     private fun isQuieter(text: String): Boolean =
@@ -210,7 +685,7 @@ class LocalCommandEngine(context: Context) {
         var value = Normalizer.normalize(raw, Normalizer.Form.NFKC)
             .lowercase(Locale.ROOT)
             .replace('ё', 'е')
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}+*/%().,\\-\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         value = value.replace(Regex("\\bэй\\s+(?:баз|бас)\\b"), " ")
@@ -225,43 +700,8 @@ class LocalCommandEngine(context: Context) {
         return value
     }
 
-    private fun parseTimerSeconds(text: String): Long? {
-        val unitMatch = Regex("(секунд(?:а|ы|у)?|минут(?:а|ы|у)?|час(?:а|ов)?)").find(text)
-            ?: return null
-        val beforeUnit = text.substring(0, unitMatch.range.first)
-        val digit = Regex("(\\d+)\\s*$").find(beforeUnit)
-        val amount = if (digit != null) {
-            digit.groupValues[1].toLongOrNull()
-        } else {
-            val words = beforeUnit.split(Regex("\\s+")).takeLast(4)
-            parseSpokenNumber(words)
-        } ?: return null
-
-        val factor = when {
-            unitMatch.value.startsWith("мин") -> 60L
-            unitMatch.value.startsWith("час") -> 3_600L
-            else -> 1L
-        }
-        return try { Math.multiplyExact(amount, factor) } catch (_: ArithmeticException) { null }
-    }
-
-    private fun parseSpokenNumber(words: List<String>): Long? {
-        var total = 0L
-        var current = 0L
-        var found = false
-        for (word in words) {
-            val number = numberWords[word] ?: continue
-            found = true
-            if (number >= 100) {
-                current = (if (current == 0L) 1L else current) * number
-                total += current
-                current = 0L
-            } else {
-                current += number
-            }
-        }
-        return if (found) total + current else null
-    }
+    private fun parseTimerSeconds(text: String): Long? =
+        numberParser.parseDurationSeconds(text)
 
     private fun formatDuration(seconds: Long): String = when {
         seconds % 3_600L == 0L -> "${seconds / 3_600L} ч."
