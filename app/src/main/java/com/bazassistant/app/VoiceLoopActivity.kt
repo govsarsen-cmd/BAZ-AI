@@ -103,6 +103,10 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun buildScreen() {
+        if (returnTranscriptOnly) {
+            buildChatInputScreen()
+            return
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
@@ -157,6 +161,64 @@ class VoiceLoopActivity : Activity() {
                 "CPU 3 потока. Аудио хранится только в RAM. Для выхода из прослушивания нажми кнопку ещё раз.",
             12f, palette.muted, false, 18
         ))
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+
+    private fun buildChatInputScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            setBackgroundColor(palette.background)
+        }
+        root.addView(makeText("BAZ", 32f, palette.primary, true))
+        root.addView(makeText("Голосовой ввод", 20f, palette.primary, true, 6))
+        root.addView(makeText(
+            "Произнеси сообщение. BAZ распознает речь на устройстве и вернёт текст в чат.",
+            14f, palette.muted, false, 8
+        ))
+
+        val orb = TextView(this).apply {
+            text = "B"
+            textSize = 46f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(palette.accent)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(palette.surface)
+                setStroke(dp(2), palette.accent)
+            }
+            elevation = dp(8).toFloat()
+            setOnClickListener { toggleListening() }
+            contentDescription = "Начать распознавание речи"
+        }
+        root.addView(orb, LinearLayout.LayoutParams(dp(160), dp(160)).apply {
+            topMargin = dp(36)
+            bottomMargin = dp(22)
+        })
+
+        statusText = makeText("Готов к записи.", 15f, palette.muted, true, 4)
+        statusText.gravity = android.view.Gravity.CENTER
+        root.addView(statusText)
+        listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
+        root.addView(listenButton, topParams(18))
+
+        filesText = makeText("Проверка моделей…", 12f, palette.muted, false, 18)
+        root.addView(filesText)
+        vadButton = makeButton("ВЫБРАТЬ SILERO VAD") { chooseVadFile() }
+        root.addView(vadButton, topParams(10))
+        root.addView(makeButton("НАСТРОИТЬ МОДЕЛЬ GIGAAM") {
+            startActivity(Intent(this, GigaAmTestActivity::class.java))
+        }, topParams(8))
+        root.addView(makeButton("ЗАКРЫТЬ") {
+            setResult(RESULT_CANCELED)
+            finish()
+        }, topParams(8))
+
+        transcriptText = makeText("", 14f, palette.primary, false).apply { visibility = View.GONE }
+        interpretationText = makeText("", 14f, palette.primary, false).apply { visibility = View.GONE }
+        cancelAiButton = makeButton("ОТМЕНИТЬ") { cancelAiRequest() }.apply { visibility = View.GONE }
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
