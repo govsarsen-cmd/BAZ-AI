@@ -64,6 +64,20 @@ class AndroidSpeechOutput(context: Context) {
         return speakNow(text)
     }
 
+    /** Adds a sentence to the current TTS queue without flushing earlier sentences. */
+    @Synchronized
+    fun enqueue(text: String): Boolean {
+        if (text.isBlank()) return false
+        val current = engine ?: return false
+        if (!ready) {
+            pendingText = listOfNotNull(pendingText, text).joinToString(" ")
+            return false
+        }
+        utteranceCounter += 1
+        try { current.setSpeechRate(speechRate) } catch (_: Exception) { }
+        return current.speak(text, TextToSpeech.QUEUE_ADD, null, "BAZ-$utteranceCounter") == TextToSpeech.SUCCESS
+    }
+
     @Synchronized
     fun stop() {
         pendingText = null
