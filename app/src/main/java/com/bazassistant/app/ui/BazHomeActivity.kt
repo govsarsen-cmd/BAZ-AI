@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -203,6 +204,7 @@ private fun BazRoot(
                 answer = answer,
                 listening = listening,
                 speaking = speaking,
+                reduceMotion = reduceMotion,
                 cloudAllowed = cloudAllowed,
                 onCommands = { onCommandsOpen(true) },
                 onSettings = { onPage(BazPage.SETTINGS) },
@@ -229,6 +231,7 @@ private fun BazRoot(
                 cloudAllowed = cloudAllowed,
                 onCloudAllowed = onCloudAllowed,
                 onRequestMic = onRequestMic,
+                reduceMotion = reduceMotion,
                 onFinish = onFinishOnboarding
             )
         }
@@ -255,6 +258,7 @@ private fun HomeScreen(
     answer: String,
     listening: Boolean,
     speaking: Boolean,
+    reduceMotion: Boolean,
     cloudAllowed: Boolean,
     onCommands: () -> Unit,
     onSettings: () -> Unit,
@@ -305,7 +309,7 @@ private fun HomeScreen(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(8.dp))
-            BazOrb(state = orbState, modifier = Modifier.size(208.dp))
+            BazOrb(state = orbState, modifier = Modifier.size(208.dp), reduceMotion = reduceMotion)
             Spacer(Modifier.height(10.dp))
             Text(
                 status,
@@ -374,9 +378,9 @@ private fun HomeScreen(
 private enum class OrbState { IDLE, LISTENING, THINKING, SPEAKING, ERROR }
 
 @Composable
-private fun BazOrb(state: OrbState, modifier: Modifier = Modifier) {
+private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion: Boolean = false) {
     val pulse by animateFloatAsState(
-        targetValue = when (state) {
+        targetValue = if (reduceMotion) 1f else when (state) {
             OrbState.IDLE -> 1f
             OrbState.LISTENING -> 1.09f
             OrbState.THINKING -> 0.96f
@@ -409,6 +413,7 @@ private fun BazOrb(state: OrbState, modifier: Modifier = Modifier) {
         Box(
             Modifier
                 .fillMaxSize(0.78f)
+                .graphicsLayer(scaleX = pulse, scaleY = pulse)
                 .shadow(22.dp, CircleShape)
                 .clip(CircleShape)
                 .background(Brush.linearGradient(colors))
@@ -518,7 +523,7 @@ private fun SuggestionPill(text: String, onClick: (String) -> Unit) {
 @Composable
 private fun RoundIconButton(label: String, glyph: String, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.size(46.dp).clickable(onClick = onClick),
+        modifier = Modifier.size(48.dp).clickable(onClick = onClick),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -699,6 +704,7 @@ private fun OnboardingScreen(
     cloudAllowed: Boolean,
     onCloudAllowed: (Boolean) -> Unit,
     onRequestMic: () -> Unit,
+    reduceMotion: Boolean,
     onFinish: () -> Unit
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
@@ -713,7 +719,7 @@ private fun OnboardingScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        BazOrb(OrbState.IDLE, Modifier.size(190.dp))
+        BazOrb(OrbState.IDLE, Modifier.size(190.dp), reduceMotion = reduceMotion)
         Spacer(Modifier.height(36.dp))
         Text(titles[step], fontSize = 29.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
         Spacer(Modifier.height(12.dp))
