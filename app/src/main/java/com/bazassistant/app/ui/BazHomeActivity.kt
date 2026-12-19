@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +91,7 @@ class BazHomeActivity : ComponentActivity() {
                     override fun onError(text: String) { assistantStatus = text; assistantListening = false }
                 })
             }
+            LaunchedEffect(controller) { assistantStatus = controller.modelStatus() }
             DisposableEffect(controller) { onDispose { controller.close() } }
             val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                 if (granted) controller.startListening()
@@ -226,7 +228,8 @@ private fun BazRoot(
                 BazPage.HOME -> HomeScreen(
                     onCommands = { onPage(BazPage.COMMANDS) }, onMusic = onMusic,
                     status = assistantStatus, transcript = assistantTranscript,
-                    answer = assistantAnswer, listening = assistantListening, onToggleVoice = onToggleVoice
+                    answer = assistantAnswer, listening = assistantListening,
+                    cloudTextAllowed = cloudTextAllowed, onToggleVoice = onToggleVoice
                 )
                 BazPage.COMMANDS -> CommandsScreen()
                 BazPage.SETTINGS -> SettingsScreen(
@@ -247,6 +250,7 @@ private fun HomeScreen(
     transcript: String,
     answer: String,
     listening: Boolean,
+    cloudTextAllowed: Boolean,
     onToggleVoice: () -> Unit
 ) {
     LazyColumn(
@@ -256,8 +260,8 @@ private fun HomeScreen(
     ) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill("Распознавание готово", true)
-                StatusPill("Облачный ИИ: выкл", false)
+                StatusPill("Голосовой режим", true)
+                StatusPill(if (cloudTextAllowed) "Облачный ИИ: вкл" else "Облачный ИИ: выкл", cloudTextAllowed)
             }
             Spacer(Modifier.height(32.dp))
             Box(
