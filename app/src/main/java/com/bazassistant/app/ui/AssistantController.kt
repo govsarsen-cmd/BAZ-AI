@@ -1,5 +1,9 @@
 package com.bazassistant.app.ui
 
+import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -41,7 +45,7 @@ import kotlin.math.abs
 class AssistantController(
     context: Context,
     private val listener: Listener
-) : Closeable {
+) : ViewModel(), Closeable {
 
     interface Listener {
         fun onState(text: String, listening: Boolean = false) {}
@@ -69,6 +73,16 @@ class AssistantController(
     private val aiClient = AiProviderClient(appContext)
     private val aiHistory = mutableListOf<AiChatMessage>()
     private val historyLock = Any()
+    private val mutableUiState = MutableStateFlow<AssistantUiState>(AssistantUiState.LoadingModel)
+    val uiState: StateFlow<AssistantUiState> = mutableUiState.asStateFlow()
+    private val mutableTranscript = MutableStateFlow("")
+    val transcript: StateFlow<String> = mutableTranscript.asStateFlow()
+    private val mutableAnswer = MutableStateFlow("")
+    val answer: StateFlow<String> = mutableAnswer.asStateFlow()
+    private val mutableDebugTimings = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val debugTimings: StateFlow<Map<String, Long>> = mutableDebugTimings.asStateFlow()
+    @Volatile private var speechEndedAt = 0L
+    @Volatile private var textReadyAt = 0L
 
     // These paths deliberately match GigaAmTestActivity and VoiceLoopActivity.
     private val modelFile = File(appContext.filesDir, "models/gigaam-v4/model.int8.onnx")
@@ -85,7 +99,24 @@ class AssistantController(
 
     init {
         speechOutput.onSpeakingChanged = { speaking ->
-            post { if (!closed) listener.onSpeakingChanged(speaking) }
+            post {
+                if (!closed) {
+                    listener.onSpeakingChanged(speaking)
+                    transition(if (speaking) AssistantUiEvent.OutputStarted else AssistantUiEvent.OutputFinished)
+                }
+            }
+        }
+        worker.execute {
+            try {
+                if (modelFile.isFile && modelFile.length() > 100_000_000L &&
+                    tokensFile.isFile && tokensFile.length() >= 100L &&
+                    vadFile.isFile && vadFile.length() in 50_000L..2_000_000L) {
+                    recognizer = createRecognizer()
+                    transition(AssistantUiEvent.ModelReady)
+                } else transition(AssistantUiEvent.ModelMissing)
+            } catch (error: Exception) {
+                transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, error.message ?: "Не удалось загрузить модель"))
+            }
         }
     }
 
@@ -121,6 +152,7 @@ class AssistantController(
         activeAiCall = null
         speechOutput.stop()
         listening = true
+        mutableUiState.value = AssistantUiState.Listening(0f)
         emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true)
         post { listener.onTranscript("Ожидаю речь…") }
         try {
@@ -140,12 +172,37 @@ class AssistantController(
         } catch (_: Exception) {
             // The capture thread owns release and handles a concurrent stop.
         }
+        transition(AssistantUiEvent.SpeechEnded)
         emitState("Останавливаю прослушивание…")
     }
 
     fun stopSpeaking() {
         speechOutput.stop()
         listener.onSpeakingChanged(false)
+        transition(AssistantUiEvent.OutputFinished)
+    }
+
+    fun submitText(text: String) {
+        val phrase = text.trim()
+        if (phrase.isBlank() || closed) return
+        speechOutput.stop()
+        transition(AssistantUiEvent.LocalCommandStarted)
+        mutableTranscript.value = phrase
+        post { if (!closed) listener.onTranscript(phrase) }
+        worker.execute { dispatchRecognizedText(phrase) }
+    }
+
+    fun cancelRequest() {
+        activeAiCall?.cancel()
+        activeAiCall = null
+        speechOutput.stop()
+        listening = false
+        transition(AssistantUiEvent.Reset)
+        emitState("Запрос отменён.")
+    }
+
+    private fun transition(event: AssistantUiEvent) {
+        mutableUiState.value = AssistantUiReducer.reduce(mutableUiState.value, event)
     }
 
     private fun captureVadAndRecognize() {
@@ -212,6 +269,8 @@ class AssistantController(
                     floatWindow[filled++] = shortBuffer[i] / 32768.0F
                     if (filled == VAD_WINDOW) {
                         vad.acceptWaveform(floatWindow.copyOf())
+                        val rms = kotlin.math.sqrt(floatWindow.sumOf { (it * it).toDouble() } / floatWindow.size).toFloat()
+                        if (listening) transition(AssistantUiEvent.LevelChanged(rms.coerceIn(0f, 1f)))
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
@@ -256,6 +315,8 @@ class AssistantController(
             emitError("Ошибка микрофона/VAD: $captureError")
             return
         }
+        speechEndedAt = SystemClock.elapsedRealtime()
+        transition(AssistantUiEvent.SpeechEnded)
         val samples = speechSamples
         if (samples == null || samples.size < MIN_SPEECH_SAMPLES) {
             emitState(
@@ -267,6 +328,20 @@ class AssistantController(
         }
         recognizeAndDispatch(samples)
     }
+
+    private fun createRecognizer(): OfflineRecognizer = OfflineRecognizer(
+        config = OfflineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
+            modelConfig = OfflineModelConfig(
+                nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
+                tokens = tokensFile.absolutePath,
+                numThreads = 3,
+                debug = false,
+                provider = "cpu",
+                modelType = "nemo_ctc"
+            )
+        )
+    )
 
     private fun recognizeAndDispatch(samples: FloatArray) {
         try {
@@ -304,20 +379,28 @@ class AssistantController(
                 emitState("Не удалось распознать слова. Попробуй ещё раз.")
                 return
             }
+            textReadyAt = SystemClock.elapsedRealtime()
+            mutableTranscript.value = recognized
+            mutableDebugTimings.value = mutableDebugTimings.value + ("speech_to_text_ms" to (textReadyAt - speechEndedAt).coerceAtLeast(0L))
             post { if (!closed) listener.onTranscript(recognized) }
-
-            val outcome = commandEngine.execute(recognized)
-            if (outcome.handled) {
-                deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
-            } else {
-                requestCloudAnswer(recognized)
-            }
+            dispatchRecognizedText(recognized)
         } catch (error: Exception) {
             emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
+    private fun dispatchRecognizedText(userText: String) {
+        if (closed) return
+        transition(AssistantUiEvent.LocalCommandStarted)
+        val outcome = commandEngine.execute(userText)
+        if (outcome.handled) {
+            mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
+            deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
+        } else requestCloudAnswer(userText)
+    }
+
     private fun requestCloudAnswer(userText: String) {
+        transition(AssistantUiEvent.CloudStarted)
         if (AiPrivacy.looksSensitive(userText)) {
             deliverAnswer("Похоже, в запросе есть личные или секретные данные. Я не отправил его в облако.")
             return
@@ -355,6 +438,7 @@ class AssistantController(
                     override fun onDelta(text: String) {
                         answer.append(text)
                         val partial = answer.toString()
+                        mutableAnswer.value = partial
                         post { if (!closed) listener.onAnswer(partial) }
                     }
 
@@ -389,9 +473,14 @@ class AssistantController(
         if (closed) return
         post {
             if (closed) return@post
+            mutableAnswer.value = text
             listener.onAnswer(text)
             listener.onState("Готово · ${speechOutput.engineLabel}")
-            speechOutput.speak(text)
+            val chunks = SentenceChunker.split(text)
+            if (chunks.isNotEmpty()) {
+                speechOutput.speak(chunks.first())
+                chunks.drop(1).forEach { speechOutput.enqueue(it) }
+            } else transition(AssistantUiEvent.OutputFinished)
         }
     }
 
@@ -417,6 +506,11 @@ class AssistantController(
 
     private fun post(action: () -> Unit) {
         main.post(action)
+    }
+
+    override fun onCleared() {
+        close()
+        super.onCleared()
     }
 
     override fun close() {
