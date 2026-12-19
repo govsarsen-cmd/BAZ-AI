@@ -387,7 +387,7 @@ class LocalCommandEngine(context: Context) {
             ?: return outcome(true, "Не понял срок напоминания.", "Скажи, например: напомни через десять минут о встрече.")
         if (message.isBlank()) return outcome(true, "Не указан текст напоминания.", "Что нужно напомнить?")
         val reminder = reminderScheduler.scheduleAfter(seconds, message)
-            ?: return outcome(true, "Не удалось создать напоминание. Срок должен быть от 5 секунд до 24 часов.", "Срок напоминания должен быть от пяти секунд до тридцати дней.")
+            ?: return outcome(true, "Не удалось создать напоминание. Срок должен быть от 5 секунд до 24 часов.", "Срок напоминания должен быть от пяти секунд до двадцати четырёх часов.")
         val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT, Locale.getDefault())
             .format(java.util.Date(reminder.triggerAtMillis))
         val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
