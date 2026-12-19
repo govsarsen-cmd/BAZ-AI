@@ -4,8 +4,8 @@
         android:shortcutId="baz_developer_mode"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="Режим разработчика"
-        android:shortcutLongLabel="Открыть старый интерфейс БАЗ">
+        android:shortcutShortLabel="@string/baz_shortcut_dev_short"
+        android:shortcutLongLabel="@string/baz_shortcut_dev_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.bazassistant.app"
