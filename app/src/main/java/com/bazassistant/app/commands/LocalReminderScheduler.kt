@@ -54,7 +54,7 @@ class LocalReminderScheduler(context: Context) {
         internal const val EXTRA_ID = "reminder_id"
         internal const val CHANNEL_ID = "baz_reminders"
         private const val MAX_MESSAGE_LENGTH = 180
-        private const val MAX_DELAY_SECONDS = 30L * 24L * 60L * 60L
+        private const val MAX_DELAY_SECONDS = 24L * 60L * 60L
 
         internal fun schedule(context: Context, reminder: LocalReminder) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
