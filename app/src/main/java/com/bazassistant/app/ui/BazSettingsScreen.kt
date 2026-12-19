@@ -130,7 +130,7 @@ fun BazSettingsScreen(
                 Text("0.5×", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("2.5×", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = onTestVoice, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onTestVoice, enabled = ttsReady, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Проверить голос")
             }
         }
@@ -150,14 +150,14 @@ fun BazSettingsScreen(
             Text(if (credentialsSaved) "Ключ сохранён в Android Keystore" else "Ключ не сохранён", color = if (credentialsSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Text("Модель выбирается в настройках провайдера.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Text("Лимиты: ${OpenRouterQuota.status(context)}", fontSize = 12.sp)
-            OutlinedButton(onClick = onAiSettings, modifier = Modifier.fillMaxWidth()) { Text("Модель и ключи") }
+            OutlinedButton(onClick = onAiSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Модель и ключи") }
         }
 
         SettingsHeading("ПРИВАТНОСТЬ")
         SettingsPanel {
             Text("Что отправляется", fontWeight = FontWeight.SemiBold)
             Text("Микрофонный звук обрабатывается локально. При отдельном согласии облаку передаётся только текст запроса. Чувствительные запросы блокируются проверкой AiPrivacy.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { showClearDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("Очистить историю разговора") }
+            OutlinedButton(onClick = { showClearDialog = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Очистить историю разговора") }
         }
 
         SettingsHeading("ОФОРМЛЕНИЕ")
