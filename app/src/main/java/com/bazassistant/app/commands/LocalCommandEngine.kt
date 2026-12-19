@@ -136,13 +136,18 @@ class LocalCommandEngine(context: Context) {
     private fun openSystemSettings(action: String, label: String): CommandOutcome {
         return try {
             val requested = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val intent = if (requested.resolveActivity(appContext.packageManager) != null) {
+            val specificAvailable = requested.resolveActivity(appContext.packageManager) != null
+            val intent = if (specificAvailable) {
                 requested
             } else {
                 Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             appContext.startActivity(intent)
-            outcome(true, "Открываю $label.", "Открываю $label.")
+            if (specificAvailable) {
+                outcome(true, "Открываю $label.", "Открываю $label.")
+            } else {
+                outcome(true, "Отдельный раздел недоступен. Открываю общие системные настройки.", "Открываю общие системные настройки. Раздел $label не найден.")
+            }
         } catch (_: Exception) {
             outcome(false, "Не удалось открыть $label.", "Не удалось открыть $label.")
         }
@@ -254,7 +259,7 @@ class LocalCommandEngine(context: Context) {
     }
 
     private fun randomNumber(rawRange: String): CommandOutcome {
-        val match = Regex("""(.+?)\\s+(?:до|и)\\s+(.+)""").matchEntire(rawRange.trim())
+        val match = Regex("""(.+?)\s+(?:до|и)\s+(.+)""").matchEntire(rawRange.trim())
             ?: return outcome(true, "Назови диапазон, например от 1 до 100.", "Назови диапазон, например от одного до ста.")
         val firstValue = numberParser.parseNumber(match.groupValues[1])
         val secondValue = numberParser.parseNumber(match.groupValues[2])
