@@ -80,8 +80,8 @@ private val CleanLight = lightColorScheme(
 )
 
 private val CleanDark = darkColorScheme(
-    primary = BazTokens.Color.CleanAccent,
-    onPrimary = Color.White,
+    primary = Color(0xFF78BFFF),
+    onPrimary = Color(0xFF00213A),
     secondary = Color(0xFF9BAFC4),
     background = BazTokens.Color.CleanDarkBackground,
     onBackground = Color(0xFFF5F5F7),
