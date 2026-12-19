@@ -1,0 +1,446 @@
+package com.bazassistant.app.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.bazassistant.app.ai.AiChatMessage
+import com.bazassistant.app.ai.AiCredentialStore
+import com.bazassistant.app.ai.AiPrivacy
+import com.bazassistant.app.ai.AiProvider
+import com.bazassistant.app.ai.AiProviderClient
+import com.bazassistant.app.ai.AiProviderStreamListener
+import com.bazassistant.app.ai.AiProviderSettings
+import com.bazassistant.app.ai.OpenRouterQuota
+import com.bazassistant.app.commands.LocalCommandEngine
+import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
+import okhttp3.Call
+import java.io.Closeable
+import java.io.File
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+/**
+ * UI-independent BAZ voice pipeline.
+ * AudioRecord -> Silero VAD -> GigaAM-v4 -> local commands -> optional text-only cloud AI.
+ * Microphone samples remain in memory; no audio file is created or uploaded.
+ */
+class AssistantController(
+    context: Context,
+    private val listener: Listener
+) : Closeable {
+
+    interface Listener {
+        fun onState(text: String, listening: Boolean = false) {}
+        fun onTranscript(text: String) {}
+        fun onAnswer(text: String) {}
+        fun onError(text: String) {}
+        fun onSpeakingChanged(speaking: Boolean) {}
+    }
+
+    private companion object {
+        const val SAMPLE_RATE = 16_000
+        const val FEATURE_DIM = 64
+        const val VAD_WINDOW = 512
+        const val VAD_SILENCE_SECONDS = 0.45F
+        const val MAX_LISTEN_SECONDS = 20
+        const val MIN_SPEECH_SAMPLES = SAMPLE_RATE / 5
+    }
+
+    private val appContext = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private val commandEngine = LocalCommandEngine(appContext)
+    private val speechOutput = AndroidSpeechOutput(appContext)
+    private val credentialsStore = AiCredentialStore(appContext)
+    private val aiClient = AiProviderClient(appContext)
+    private val aiHistory = mutableListOf<AiChatMessage>()
+    private val historyLock = Any()
+
+    // These paths deliberately match GigaAmTestActivity and VoiceLoopActivity.
+    private val modelFile = File(appContext.filesDir, "models/gigaam-v4/model.int8.onnx")
+    private val tokensFile = File(appContext.filesDir, "models/gigaam-v4/tokens.txt")
+    private val vadFile = File(appContext.filesDir, "models/gigaam-v4/silero_vad.int8.onnx")
+
+    @Volatile private var listening = false
+    @Volatile private var closed = false
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var activeAiCall: Call? = null
+    private var recognizer: OfflineRecognizer? = null
+
+    val isListening: Boolean get() = listening
+
+    init {
+        speechOutput.onSpeakingChanged = { speaking ->
+            post { if (!closed) listener.onSpeakingChanged(speaking) }
+        }
+    }
+
+    fun hasMicrophonePermission(): Boolean =
+        appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun modelStatus(): String {
+        val modelReady = modelFile.isFile && modelFile.length() > 100_000_000L
+        val tokensReady = tokensFile.isFile && tokensFile.length() >= 100L
+        val vadReady = vadFile.isFile && vadFile.length() in 50_000L..2_000_000L
+        return "GigaAM: ${if (modelReady) "готова" else "нет модели"} · " +
+            "tokens: ${if (tokensReady) "готовы" else "нет словаря"} · " +
+            "Silero VAD: ${if (vadReady) "готов" else "нет модели"}"
+    }
+
+    fun startListening() {
+        if (closed || listening) return
+        if (!hasMicrophonePermission()) {
+            emitState("Нужно разрешение на микрофон.")
+            return
+        }
+        if (!modelFile.isFile || modelFile.length() <= 100_000_000L ||
+            !tokensFile.isFile || tokensFile.length() < 100L) {
+            emitState("Сначала установи GigaAM-v4 и tokens.txt через режим разработчика.")
+            return
+        }
+        if (!vadFile.isFile || vadFile.length() !in 50_000L..2_000_000L) {
+            emitState("Не найдена модель Silero VAD. Выбери её в режиме разработчика.")
+            return
+        }
+
+        activeAiCall?.cancel()
+        activeAiCall = null
+        speechOutput.stop()
+        listening = true
+        emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true)
+        post { listener.onTranscript("Ожидаю речь…") }
+        try {
+            worker.execute { captureVadAndRecognize() }
+        } catch (_: Exception) {
+            listening = false
+            emitState("Не удалось запустить голосовой поток.")
+        }
+    }
+
+    fun stopListening() {
+        if (!listening) return
+        listening = false
+        try {
+            val current = audioRecord
+            if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
+        } catch (_: Exception) {
+            // The capture thread owns release and handles a concurrent stop.
+        }
+        emitState("Останавливаю прослушивание…")
+    }
+
+    fun stopSpeaking() {
+        speechOutput.stop()
+        listener.onSpeakingChanged(false)
+    }
+
+    private fun captureVadAndRecognize() {
+        var vad: Vad? = null
+        var recorder: AudioRecord? = null
+        var speechSamples: FloatArray? = null
+        var captureError: String? = null
+        var sawSpeech = false
+        val captureStart = SystemClock.elapsedRealtime()
+
+        try {
+            vad = Vad(
+                config = VadModelConfig(
+                    sileroVadModelConfig = SileroVadModelConfig(
+                        model = vadFile.absolutePath,
+                        threshold = 0.5F,
+                        minSilenceDuration = VAD_SILENCE_SECONDS,
+                        minSpeechDuration = 0.25F,
+                        windowSize = VAD_WINDOW,
+                        maxSpeechDuration = 15.0F
+                    ),
+                    sampleRate = SAMPLE_RATE,
+                    numThreads = 1,
+                    provider = "cpu",
+                    debug = false
+                )
+            )
+
+            val minBuffer = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuffer <= 0) throw IllegalStateException("AudioRecord buffer error: $minBuffer")
+
+            val localRecorder = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuffer, VAD_WINDOW * 2 * 8)
+            )
+            if (localRecorder.state != AudioRecord.STATE_INITIALIZED) {
+                localRecorder.release()
+                throw IllegalStateException("AudioRecord не инициализировался")
+            }
+
+            recorder = localRecorder
+            audioRecord = localRecorder
+            localRecorder.startRecording()
+
+            val shortBuffer = ShortArray(VAD_WINDOW)
+            val floatWindow = FloatArray(VAD_WINDOW)
+            var filled = 0
+            while (listening && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
+                val count = localRecorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
+                if (count < 0) {
+                    if (!listening) break
+                    throw IllegalStateException("AudioRecord.read вернул код $count")
+                }
+                if (count == 0) continue
+
+                for (i in 0 until count) {
+                    floatWindow[filled++] = shortBuffer[i] / 32768.0F
+                    if (filled == VAD_WINDOW) {
+                        vad.acceptWaveform(floatWindow.copyOf())
+                        filled = 0
+                        if (vad.isSpeechDetected() && !sawSpeech) {
+                            sawSpeech = true
+                            emitState("Речь обнаружена. Жду окончания фразы…", true)
+                        }
+                        if (!vad.empty()) {
+                            val segment = vad.front()
+                            vad.pop()
+                            if (segment.samples.isNotEmpty()) {
+                                speechSamples = segment.samples
+                                listening = false
+                                break
+                            }
+                        }
+                    }
+                }
+                if (speechSamples != null) break
+            }
+
+            if (speechSamples == null && vad != null) {
+                vad.flush()
+                while (!vad.empty()) {
+                    val segment = vad.front()
+                    vad.pop()
+                    if (segment.samples.isNotEmpty()) speechSamples = segment.samples
+                }
+            }
+        } catch (error: Exception) {
+            captureError = error.message ?: error.javaClass.simpleName
+        } finally {
+            listening = false
+            try {
+                if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder?.stop()
+            } catch (_: Exception) { }
+            try { recorder?.release() } catch (_: Exception) { }
+            if (audioRecord === recorder) audioRecord = null
+            try { vad?.release() } catch (_: Exception) { }
+        }
+
+        if (closed) return
+        if (captureError != null) {
+            emitError("Ошибка микрофона/VAD: $captureError")
+            return
+        }
+        val samples = speechSamples
+        if (samples == null || samples.size < MIN_SPEECH_SAMPLES) {
+            emitState(
+                if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче."
+                else "Речь не обнаружена. Нажми кнопку и повтори.",
+                false
+            )
+            return
+        }
+        recognizeAndDispatch(samples)
+    }
+
+    private fun recognizeAndDispatch(samples: FloatArray) {
+        try {
+            emitState("Распознаю речь локально на GigaAM-v4…")
+            var current = recognizer
+            if (current == null) {
+                current = OfflineRecognizer(
+                    config = OfflineRecognizerConfig(
+                        featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
+                        modelConfig = OfflineModelConfig(
+                            nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
+                            tokens = tokensFile.absolutePath,
+                            numThreads = 3,
+                            debug = false,
+                            provider = "cpu",
+                            modelType = "nemo_ctc"
+                        )
+                    )
+                )
+                recognizer = current
+            }
+
+            val stream = current.createStream()
+            val recognized: String
+            try {
+                stream.acceptWaveform(samples, sampleRate = SAMPLE_RATE)
+                current.decode(stream)
+                recognized = current.getResult(stream).text.trim()
+            } finally {
+                stream.release()
+            }
+
+            if (closed) return
+            if (recognized.isBlank()) {
+                emitState("Не удалось распознать слова. Попробуй ещё раз.")
+                return
+            }
+            post { if (!closed) listener.onTranscript(recognized) }
+
+            val outcome = commandEngine.execute(recognized)
+            if (outcome.handled) {
+                deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
+            } else {
+                requestCloudAnswer(recognized)
+            }
+        } catch (error: Exception) {
+            emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private fun requestCloudAnswer(userText: String) {
+        if (AiPrivacy.looksSensitive(userText)) {
+            deliverAnswer("Похоже, в запросе есть личные или секретные данные. Я не отправил его в облако.")
+            return
+        }
+        if (!AiPrivacy.isCloudTextAllowed(appContext)) {
+            deliverAnswer("Локальная команда не найдена. Облачный ИИ выключен: разреши отправку текста в настройках приватности, если хочешь использовать его.")
+            return
+        }
+
+        val selection = AiProviderSettings.selection(appContext)
+        val provider: AiProvider = selection.provider
+        val credentials = try { credentialsStore.read(provider) } catch (_: Exception) { null }
+        if (credentials == null) {
+            deliverAnswer("Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него.")
+            return
+        }
+
+        val quota = OpenRouterQuota.reserve(appContext)
+        if (!quota.allowed) {
+            deliverAnswer(quota.message)
+            return
+        }
+
+        val answer = StringBuilder()
+        val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
+        emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.")
+        try {
+            activeAiCall = aiClient.stream(
+                provider = provider,
+                model = selection.model,
+                credentials = credentials,
+                history = history,
+                userMessage = userText,
+                listener = object : AiProviderStreamListener {
+                    override fun onDelta(text: String) {
+                        answer.append(text)
+                        val partial = answer.toString()
+                        post { if (!closed) listener.onAnswer(partial) }
+                    }
+
+                    override fun onComplete() {
+                        activeAiCall = null
+                        val fullAnswer = answer.toString().trim()
+                        if (fullAnswer.isBlank()) {
+                            deliverAnswer("ИИ вернул пустой ответ. Попробуй переформулировать вопрос.")
+                            return
+                        }
+                        synchronized(historyLock) {
+                            aiHistory += AiChatMessage("user", userText)
+                            aiHistory += AiChatMessage("assistant", fullAnswer)
+                            while (aiHistory.size > 12) aiHistory.removeAt(0)
+                        }
+                        deliverAnswer(fullAnswer)
+                    }
+
+                    override fun onError(message: String) {
+                        activeAiCall = null
+                        deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message")
+                    }
+                }
+            )
+        } catch (error: Exception) {
+            activeAiCall = null
+            deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
+        }
+    }
+
+    private fun deliverAnswer(text: String) {
+        if (closed) return
+        post {
+            if (closed) return@post
+            listener.onAnswer(text)
+            listener.onState("Готово · ${speechOutput.engineLabel}")
+            speechOutput.speak(text)
+        }
+    }
+
+    fun clearConversation() {
+        synchronized(historyLock) { aiHistory.clear() }
+        activeAiCall?.cancel()
+        activeAiCall = null
+        emitState("Контекст разговора очищен.")
+    }
+
+    private fun emitState(text: String, isListening: Boolean = false) {
+        post { if (!closed) listener.onState(text, isListening) }
+    }
+
+    private fun emitError(text: String) {
+        post {
+            if (!closed) {
+                listener.onError(text)
+                listener.onState(text, false)
+            }
+        }
+    }
+
+    private fun post(action: () -> Unit) {
+        main.post(action)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        listening = false
+        try {
+            val current = audioRecord
+            if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
+        } catch (_: Exception) { }
+        activeAiCall?.cancel()
+        activeAiCall = null
+        speechOutput.onSpeakingChanged = null
+        speechOutput.shutdown()
+        aiClient.shutdown()
+        try {
+            worker.execute {
+                try { recognizer?.release() } catch (_: Exception) { }
+                recognizer = null
+            }
+            worker.shutdown()
+        } catch (_: Exception) {
+            try { recognizer?.release() } catch (_: Exception) { }
+            recognizer = null
+        }
+    }
+}
