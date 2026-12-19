@@ -191,6 +191,17 @@ fun BazSettingsScreen(
             PermissionLine("Микрофон", if (micGranted) "Разрешён" else "Не разрешён", !micGranted, onRequestMic)
             HorizontalDivider()
             PermissionLine("Уведомления", if (notificationsGranted) "Разрешены" else "Не разрешены", Build.VERSION.SDK_INT >= 33 && !notificationsGranted, onRequestNotifications)
+            HorizontalDivider()
+            SettingAction(
+                "Управление сторонними плеерами",
+                "Нужно разрешить БАЗ доступ к уведомлениям, чтобы видеть активные медиасессии и управлять перемоткой.",
+                "Настроить"
+            ) {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
             Text("На Xiaomi / POCO для надёжной работы в фоне проверь автозапуск БАЗ и отключи для приложения ограничения экономии батареи. Названия пунктов зависят от версии MIUI/HyperOS.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
