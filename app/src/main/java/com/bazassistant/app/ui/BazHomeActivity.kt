@@ -476,7 +476,7 @@ private fun HomeScreen(
                         )
                         if (modelMissing) {
                             Spacer(Modifier.height(12.dp))
-                            Button(onClick = onInstallModel, modifier = Modifier.fillMaxWidth()) { Text("Установить модель") }
+                            Button(onClick = onInstallModel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Установить модель") }
                         }
                     }
                 }
@@ -503,7 +503,7 @@ private fun HomeScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Попробуй сказать", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onCommands) { Text("Все команды") }
+                TextButton(onClick = onCommands, modifier = Modifier.heightIn(min = 48.dp)) { Text("Все команды") }
             }
             SuggestionPill("Поставь таймер на 10 минут", onSubmitText)
             SuggestionPill("Включи фонарик", onSubmitText)
@@ -516,12 +516,12 @@ private fun HomeScreen(
                 placeholder = { Text("Напиши сообщение БАЗ…") },
                 shape = RoundedCornerShape(18.dp),
                 trailingIcon = {
-                    TextButton(onClick = { onSubmitText(typedText); typedText = "" }, enabled = typedText.isNotBlank()) { Text("Отправить") }
+                    TextButton(onClick = { onSubmitText(typedText); typedText = "" }, enabled = typedText.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) { Text("Отправить") }
                 },
                 maxLines = 3
             )
             if (pipelineState is AssistantUiState.AskingCloud) {
-                TextButton(onClick = onCancelRequest) { Text("Отменить запрос") }
+                TextButton(onClick = onCancelRequest, modifier = Modifier.heightIn(min = 48.dp)) { Text("Отменить запрос") }
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
