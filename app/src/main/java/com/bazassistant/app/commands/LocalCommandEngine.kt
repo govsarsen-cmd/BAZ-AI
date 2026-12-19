@@ -41,6 +41,15 @@ class LocalCommandEngine(context: Context) {
     private val reminderScheduler = LocalReminderScheduler(appContext)
     private val stopwatchStore = LocalStopwatchStore(appContext)
     private val routineStore = LocalRoutineStore(appContext)
+    private val customVoiceCommandStore = CustomVoiceCommandStore(appContext)
+    private val customCommandExecution = ThreadLocal.withInitial { false }
+    private val customActionAllowlist = setOf(
+        "TIMER_START", "TORCH_ON", "TORCH_OFF", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_SET",
+        "APP_LAUNCH", "OPEN_SETTINGS", "OPEN_WIFI_SETTINGS", "OPEN_BLUETOOTH_SETTINGS",
+        "OPEN_DISPLAY_SETTINGS", "OPEN_BATTERY_SETTINGS", "BATTERY_STATUS", "STORAGE_STATUS",
+        "DEVICE_INFO", "DATE_TODAY", "TIME_NOW", "DATE_ADD_DAYS", "WEEKDAY_QUERY",
+        "CALCULATE", "RANDOM_NUMBER"
+    )
     private val intentCatalog by lazy {
         runCatching { IntentCatalog.fromAssets(appContext) }.getOrNull()
     }
@@ -110,11 +119,37 @@ class LocalCommandEngine(context: Context) {
         return commandHandlers.dispatch(catalog, text)
     }
 
+    /** Only allow ordinary, local and reversible actions inside user shortcuts. */
+    fun isAllowedCustomAction(rawText: String): Boolean {
+        val match = intentCatalog?.match(rawText.trim()) ?: return false
+        return match.definition.handler in customActionAllowlist
+    }
+
     fun execute(rawText: String): CommandOutcome {
         val text = normalize(rawText)
         if (text.isBlank()) {
             return outcome(false, "Не расслышал команду. Повтори, пожалуйста.",
                 "Не расслышал команду. Повтори, пожалуйста.")
+        }
+
+        if (!customCommandExecution.get()) {
+            val custom = customVoiceCommandStore.findMatching(text)
+            if (custom != null) {
+                customCommandExecution.set(true)
+                try {
+                    val results = custom.steps.map { step -> execute(step) }
+                    val completed = results.count { it.handled }
+                    val details = results.mapIndexed { index, result -> "${index + 1}: ${result.displayText}" }
+                        .joinToString("; ")
+                    return outcome(
+                        true,
+                        "Пользовательская команда «${custom.phrase}»: выполнено $completed из ${results.size}. $details",
+                        "Выполняю команду ${custom.phrase}. Успешно обработано действий: $completed из ${results.size}."
+                    )
+                } finally {
+                    customCommandExecution.set(false)
+                }
+            }
         }
 
         dispatchCatalog(text)?.let { return it }
