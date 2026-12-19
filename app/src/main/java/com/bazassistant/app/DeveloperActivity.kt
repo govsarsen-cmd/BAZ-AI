@@ -24,6 +24,7 @@ import java.text.DateFormat
 import java.util.Date
 
 class DeveloperActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     private lateinit var statusText: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val refreshTask = object : Runnable {
@@ -35,8 +36,7 @@ class DeveloperActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(12, 19, 33)
-        window.navigationBarColor = Color.rgb(12, 19, 33)
+        BazAppearance.applySystemBars(this)
         buildScreen()
     }
 
@@ -54,41 +54,41 @@ class DeveloperActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(28), dp(22), dp(28))
-            setBackgroundColor(Color.rgb(12, 19, 33))
+            setBackgroundColor(palette.background)
         }
 
-        root.addView(text("BAZ", 34f, Color.WHITE, bold = true))
-        root.addView(text("Этап 5 · Локальные команды и голосовой ответ", 17f, Color.rgb(183, 199, 222), bold = true).withTop(4))
+        root.addView(text("BAZ", 34f, palette.primary, bold = true))
+        root.addView(text("Этап 5 · Локальные команды и голосовой ответ", 17f, palette.muted, bold = true).withTop(4))
         root.addView(text(
             "BAZ распознаёт команды локально и выполняет только разрешённые действия. " +
                 "Голосовой цикл Stage 5 работает офлайн; диагностический тест микрофона сохранён ниже.",
             14f,
-            Color.rgb(210, 218, 231)
+            palette.muted
         ).withTop(16))
 
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(Color.rgb(25, 38, 59), dp(14))
+            background = rounded(palette.surface, dp(14))
         }
-        statusCard.addView(text("СОСТОЯНИЕ ТЕСТА", 12f, Color.rgb(145, 174, 218), bold = true))
-        statusText = text("Проверка состояния…", 16f, Color.WHITE, bold = true).withTop(8)
+        statusCard.addView(text("СОСТОЯНИЕ ТЕСТА", 12f, palette.accent, bold = true))
+        statusText = text("Проверка состояния…", 16f, palette.primary, bold = true).withTop(8)
         statusCard.addView(statusText)
         root.addView(statusCard.withTop(22))
 
-        root.addView(makeButton("НАЧАТЬ ТЕСТ МИКРОФОНА", Color.rgb(42, 111, 230)) {
+        root.addView(makeButton("НАЧАТЬ ТЕСТ МИКРОФОНА", palette.accent) {
             requestPermissionsAndStart()
         }.withTop(18))
         root.addView(makeButton("ОСТАНОВИТЬ ТЕСТ", Color.rgb(166, 59, 59)) {
             stopMicTest()
         }.withTop(10))
-        root.addView(makeButton("ПОСМОТРЕТЬ ЖУРНАЛ", Color.rgb(42, 57, 79)) {
+        root.addView(makeButton("ПОСМОТРЕТЬ ЖУРНАЛ", palette.raised) {
             showLog()
         }.withTop(10))
-        root.addView(makeButton("СКОПИРОВАТЬ ЖУРНАЛ", Color.rgb(42, 57, 79)) {
+        root.addView(makeButton("СКОПИРОВАТЬ ЖУРНАЛ", palette.raised) {
             copyLog()
         }.withTop(10))
-        root.addView(makeButton("ОЧИСТИТЬ ЖУРНАЛ", Color.rgb(42, 57, 79)) {
+        root.addView(makeButton("ОЧИСТИТЬ ЖУРНАЛ", palette.raised) {
             AlertDialog.Builder(this)
                 .setTitle("Очистить журнал?")
                 .setMessage("Будут удалены только диагностические строки. Аудиозаписей нет.")
@@ -99,16 +99,16 @@ class DeveloperActivity : Activity() {
                 }
                 .show()
         }.withTop(10))
-        root.addView(makeButton("МОИ ГОЛОСОВЫЕ КОМАНДЫ", Color.rgb(91, 82, 176)) {
+        root.addView(makeButton("МОИ ГОЛОСОВЫЕ КОМАНДЫ", palette.raised) {
             startActivity(Intent(this, CustomCommandsActivity::class.java))
         }.withTop(14))
-        root.addView(makeButton("ЦЕНТР УПРАВЛЕНИЯ ТЕЛЕФОНОМ", Color.rgb(55, 102, 160)) {
+        root.addView(makeButton("ЦЕНТР УПРАВЛЕНИЯ ТЕЛЕФОНОМ", palette.raised) {
             startActivity(Intent(this, SystemControlCenterActivity::class.java))
         }.withTop(14))
-        root.addView(makeButton("ГОЛОСОВОЙ РЕЖИМ · STAGE 5", Color.rgb(32, 132, 108)) {
+        root.addView(makeButton("ГОЛОСОВОЙ РЕЖИМ · STAGE 5", palette.accent) {
             startActivity(Intent(this, VoiceLoopActivity::class.java))
         }.withTop(14))
-        root.addView(makeButton("ТЕСТ РАСПОЗНАВАНИЯ GIGAAM-v4", Color.rgb(32, 132, 108)) {
+        root.addView(makeButton("ТЕСТ РАСПОЗНАВАНИЯ GIGAAM-v4", palette.accent) {
             startActivity(Intent(this, GigaAmTestActivity::class.java))
         }.withTop(14))
 
@@ -120,14 +120,14 @@ class DeveloperActivity : Activity() {
                 "4. Запиши процент батареи и выключи экран.\n" +
                 "5. Утром открой журнал и скопируй его сюда.",
             14f,
-            Color.rgb(184, 197, 216)
+            palette.muted
         ).withTop(22))
 
         root.addView(text(
             "Важно: во время теста используется PARTIAL_WAKE_LOCK, чтобы CPU не засыпал во время чтения микрофона. " +
                 "Это увеличивает расход батареи. Тест остановится вручную, при ошибке или по таймауту блокировки через 9 часов.",
             12f,
-            Color.rgb(239, 190, 133)
+            palette.accent
         ).withTop(18))
 
         val scroll = ScrollView(this).apply { addView(root) }
@@ -234,7 +234,7 @@ class DeveloperActivity : Activity() {
         Button(this).apply {
             text = label
             textSize = 13f
-            setTextColor(Color.WHITE)
+            setTextColor(palette.primary)
             isAllCaps = false
             background = rounded(color, dp(12))
             setOnClickListener { onClick() }
