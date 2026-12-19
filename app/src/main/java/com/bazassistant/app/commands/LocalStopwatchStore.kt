@@ -1,6 +1,7 @@
 package com.bazassistant.app.commands
 
 import android.content.Context
+import android.os.SystemClock
 import org.json.JSONArray
 
 data class StopwatchSnapshot(
@@ -18,7 +19,7 @@ class LocalStopwatchStore(context: Context) {
         if (prefs.getBoolean(KEY_RUNNING, false)) return false
         prefs.edit()
             .putBoolean(KEY_RUNNING, true)
-            .putLong(KEY_STARTED_AT, System.currentTimeMillis())
+            .putLong(KEY_STARTED_AT, SystemClock.elapsedRealtime())
             .apply()
         return true
     }
@@ -41,9 +42,12 @@ class LocalStopwatchStore(context: Context) {
         val elapsed = currentElapsed()
         val laps = readLaps().toMutableList()
         if (laps.size >= MAX_LAPS) return null
-        laps += elapsed
+        val previousLap = prefs.getLong(KEY_LAST_LAP, 0L)
+        val split = (elapsed - previousLap).coerceAtLeast(0L)
+        laps += split
         writeLaps(laps)
-        return elapsed
+        prefs.edit().putLong(KEY_LAST_LAP, elapsed).apply()
+        return split
     }
 
     @Synchronized
@@ -52,6 +56,7 @@ class LocalStopwatchStore(context: Context) {
             .putBoolean(KEY_RUNNING, false)
             .putLong(KEY_ACCUMULATED, 0L)
             .remove(KEY_STARTED_AT)
+            .putLong(KEY_LAST_LAP, 0L)
             .putString(KEY_LAPS, "[]")
             .apply()
     }
@@ -69,7 +74,13 @@ class LocalStopwatchStore(context: Context) {
         if (!prefs.getBoolean(KEY_RUNNING, false)) return accumulated
         val startedAt = prefs.getLong(KEY_STARTED_AT, 0L)
         if (startedAt <= 0L) return accumulated
-        return accumulated + (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+        val now = SystemClock.elapsedRealtime()
+        if (now < startedAt) {
+            // A reboot resets elapsedRealtime; stop the old run safely.
+            prefs.edit().putBoolean(KEY_RUNNING, false).remove(KEY_STARTED_AT).apply()
+            return accumulated
+        }
+        return accumulated + (now - startedAt)
     }
 
     private fun readLaps(): List<Long> = runCatching {
@@ -91,6 +102,7 @@ class LocalStopwatchStore(context: Context) {
         private const val KEY_STARTED_AT = "started_at"
         private const val KEY_ACCUMULATED = "accumulated_ms"
         private const val KEY_LAPS = "laps"
+        private const val KEY_LAST_LAP = "last_lap_ms"
         private const val MAX_LAPS = 100
     }
 }
