@@ -71,12 +71,21 @@ class LocalCommandEngine(context: Context) {
         register("VOLUME_UP") { adjustVolume(false) }
         register("APP_LAUNCH") { match ->
             val query = match.slots["app"].orEmpty()
-            val app = appResolver.resolve(query)
-            when {
-                query.isBlank() -> outcome(true, "Не указано приложение.", "Какое приложение открыть?")
-                app == null -> outcome(true, "Не нашёл приложение «$query».", "Не нашёл приложение $query. Назови его точнее.")
-                appResolver.launch(app) -> outcome(true, "Открываю ${app.label}.", "Открываю ${app.label}.")
-                else -> outcome(false, "Не удалось открыть ${app.label}.", "Не удалось открыть ${app.label}.")
+            when (val resolution = appResolver.resolveDetailed(query)) {
+                AppResolution.Found -> if (appResolver.launch(resolution.app)) {
+                    outcome(true, "Открываю ${resolution.app.label}.", "Открываю ${resolution.app.label}.")
+                } else outcome(false, "Не удалось открыть ${resolution.app.label}.", "Не удалось открыть ${resolution.app.label}.")
+                is AppResolution.Ambiguous -> {
+                    appResolver.setPendingAlias(query, resolution.apps)
+                    val names = resolution.apps.joinToString(" или ") { it.label }
+                    outcome(true, "Нашёл несколько похожих приложений: $names.",
+                        "Ты имеешь в виду $names? Назови нужное приложение.")
+                }
+                AppResolution.Unknown -> {
+                    appResolver.setPendingAlias(query)
+                    outcome(true, "Не нашёл приложение «$query». Назови правильное имя установленного приложения — я его запомню.",
+                        "Не нашёл приложение $query. Как называется нужное приложение? Я запомню ответ.")
+                }
             }
         }
         register("MUSIC_OPEN") { openMusic() }
@@ -163,6 +172,8 @@ class LocalCommandEngine(context: Context) {
             return outcome(false, "Не расслышал команду. Повтори, пожалуйста.",
                 "Не расслышал команду. Повтори, пожалуйста.")
         }
+
+        appResolver.consumePendingAnswer(text)?.let { return outcome(true, it, it) }
 
         parameterParser.parse(text)?.let { command ->
             return handleParameterCommand(command)
