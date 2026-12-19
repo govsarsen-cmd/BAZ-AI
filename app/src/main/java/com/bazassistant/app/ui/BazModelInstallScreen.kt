@@ -45,18 +45,13 @@ fun BazModelInstallScreen(
                     }
                     if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось заменить старый файл.")
                     if (!temporary.renameTo(target)) throw IllegalStateException("Не удалось сохранить файл.")
-                    target.length()
+                    true to "Файл $targetName установлен."
                 } catch (error: Exception) {
-                    -1L to (error.message ?: "Ошибка копирования")
+                    false to (error.message ?: "Ошибка копирования")
                 }
             }
             busy = false
-            if (result is Long && result >= minBytes) {
-                onResult(true, "Файл $targetName установлен.")
-            } else {
-                val message = if (result is Pair<*, *>) result.second.toString() else "Не удалось установить файл."
-                onResult(false, message)
-            }
+            onResult(result.first, result.second)
         }
     }
 
