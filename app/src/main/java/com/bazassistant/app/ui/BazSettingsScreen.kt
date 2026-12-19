@@ -92,7 +92,7 @@ fun BazSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Назад") }
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("‹ Назад") }
             Text("Настройки", style = MaterialTheme.typography.headlineMedium)
         }
 
@@ -100,7 +100,7 @@ fun BazSettingsScreen(
         SettingsPanel {
             Text("Движок озвучивания", fontWeight = FontWeight.SemiBold)
             Box {
-                OutlinedButton(onClick = { engineMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { engineMenu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(
                         if (selectedEngine == null) "Авто · RuVoice → RHVoice → системный"
                         else engines.firstOrNull { it.first == selectedEngine }?.second ?: selectedEngine.orEmpty()
@@ -165,7 +165,7 @@ fun BazSettingsScreen(
             Text("Стиль интерфейса", fontWeight = FontWeight.SemiBold)
             Column {
                 listOf(BazStyle.AUTO to "Авто", BazStyle.CLEAN to "iOS-стиль", BazStyle.MATERIAL to "Material You").forEach { (value, label) ->
-                    Row(Modifier.fillMaxWidth().clickable { onStyle(value) }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onStyle(value) }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = style == value, onClick = { onStyle(value) })
                         Text(label)
                     }
@@ -200,7 +200,7 @@ fun BazSettingsScreen(
             Text("GigaAM — MIT License", fontSize = 12.sp)
             Text("Silero VAD — CC BY-NC-SA 4.0", fontSize = 12.sp)
             Text("sherpa-onnx — Apache License 2.0", fontSize = 12.sp)
-            TextButton(onClick = onAboutLicenses) { Text("Лицензии и сведения") }
+            TextButton(onClick = onAboutLicenses, modifier = Modifier.heightIn(min = 48.dp)) { Text("Лицензии и сведения") }
             HorizontalDivider()
             SettingAction("Режим разработчика", "Модели, диагностика и инструменты", "Открыть", onDeveloper)
         }
@@ -240,22 +240,22 @@ private fun SettingsPanel(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun PermissionLine(title: String, status: String, showAction: Boolean, action: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.Medium)
             Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (showAction) TextButton(onClick = action) { Text("Разрешить") }
+        if (showAction) TextButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) { Text("Разрешить") }
     }
 }
 
 @Composable
 private fun SettingAction(title: String, subtitle: String, actionLabel: String, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.Medium)
             Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = action) { Text(actionLabel) }
+        TextButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) { Text(actionLabel) }
     }
 }
