@@ -21,6 +21,13 @@ class ParameterCommandParserTest {
         )
     }
 
+    @Test fun parsesAbsolutePositionWithoutVerb() {
+        assertEquals(
+            ParameterCommand.SeekAbsolute(150_000L),
+            parser.parse("на две минуты тридцать")
+        )
+    }
+
     @Test fun parsesOneAndHalfTimesFaster() {
         val result = parser.parse("в полтора раза быстрее")
         assertTrue(result is ParameterCommand.MediaSpeedSet)
