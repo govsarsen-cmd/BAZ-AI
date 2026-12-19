@@ -2,7 +2,7 @@ package com.bazassistant.app.ui
 
 import android.content.Context
 
-enum class BazStyle { CLEAN, MATERIAL }
+enum class BazStyle { AUTO, CLEAN, MATERIAL }
 
 object BazUiPrefs {
     private const val PREFS = "baz_ui_prefs"
@@ -15,9 +15,9 @@ object BazUiPrefs {
         runCatching {
             BazStyle.valueOf(
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .getString(KEY_STYLE, BazStyle.CLEAN.name) ?: BazStyle.CLEAN.name
+                    .getString(KEY_STYLE, BazStyle.AUTO.name) ?: BazStyle.AUTO.name
             )
-        }.getOrDefault(BazStyle.CLEAN)
+        }.getOrDefault(BazStyle.AUTO)
 
     fun darkMode(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DARK, false)
