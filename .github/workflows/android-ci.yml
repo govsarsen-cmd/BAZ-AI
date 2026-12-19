@@ -1,9 +1,10 @@
-name: Android compile check
+name: Android build check
 
 on:
   pull_request:
     branches:
       - main
+      - feature/device-control-center
   push:
     branches:
       - feature/extensible-local-command-engine
@@ -14,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  compile:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -38,3 +39,6 @@ jobs:
 
       - name: Compile debug Kotlin
         run: gradle --no-daemon :app:compileDebugKotlin
+
+      - name: Assemble debug APK
+        run: gradle --no-daemon :app:assembleDebug
