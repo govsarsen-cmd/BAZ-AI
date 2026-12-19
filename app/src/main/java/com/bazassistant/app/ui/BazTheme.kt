@@ -21,7 +21,7 @@ import com.bazassistant.app.R
 private val InterFont = FontFamily(Font(R.font.inter_variable))
 
 private val CleanLight = lightColorScheme(
-    primary = Color(0xFF0A84FF),
+    primary = Color(0xFF0068CC),
     onPrimary = Color.White,
     secondary = Color(0xFF526477),
     background = Color(0xFFF2F2F7),
@@ -36,7 +36,7 @@ private val CleanLight = lightColorScheme(
 )
 
 private val CleanDark = darkColorScheme(
-    primary = Color(0xFF0A84FF),
+    primary = Color(0xFF0068CC),
     onPrimary = Color.White,
     secondary = Color(0xFF9BAFC4),
     background = Color(0xFF000000),
