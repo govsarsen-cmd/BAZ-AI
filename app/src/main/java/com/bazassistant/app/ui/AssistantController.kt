@@ -83,6 +83,7 @@ class AssistantController(
     val debugTimings: StateFlow<Map<String, Long>> = mutableDebugTimings.asStateFlow()
     @Volatile private var speechEndedAt = 0L
     @Volatile private var textReadyAt = 0L
+    @Volatile private var answerReadyAtElapsed = 0L
 
     // These paths deliberately match GigaAmTestActivity and VoiceLoopActivity.
     private val modelFile = File(appContext.filesDir, "models/gigaam-v4/model.int8.onnx")
@@ -103,7 +104,7 @@ class AssistantController(
                 if (!closed) {
                     listener.onSpeakingChanged(speaking)
                     if (speaking) {
-                        mutableDebugTimings.value = mutableDebugTimings.value + ("sound_started_after_answer_ms" to SystemClock.elapsedRealtime())
+                        mutableDebugTimings.value = mutableDebugTimings.value + ("sound_started_after_answer_ms" to (SystemClock.elapsedRealtime() - answerReadyAtElapsed).coerceAtLeast(0L))
                     }
                     transition(if (speaking) AssistantUiEvent.OutputStarted else AssistantUiEvent.OutputFinished)
                 }
@@ -484,10 +485,12 @@ class AssistantController(
             mutableAnswer.value = text
             listener.onAnswer(text)
             listener.onState("Готово · ${speechOutput.engineLabel}")
-            val answerReadyAt = SystemClock.elapsedRealtime()
+            answerReadyAtElapsed = SystemClock.elapsedRealtime()
             val chunks = SentenceChunker.split(text)
             if (chunks.isNotEmpty()) {
-                mutableDebugTimings.value = mutableDebugTimings.value + ("answer_ready_after_speech_ms" to (answerReadyAt - speechEndedAt).coerceAtLeast(0L))
+                if (speechEndedAt > 0L) {
+                    mutableDebugTimings.value = mutableDebugTimings.value + ("answer_ready_after_speech_ms" to (answerReadyAtElapsed - speechEndedAt).coerceAtLeast(0L))
+                }
                 speechOutput.speak(chunks.first())
                 chunks.drop(1).forEach { speechOutput.enqueue(it) }
             } else transition(AssistantUiEvent.OutputFinished)
