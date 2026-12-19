@@ -715,7 +715,7 @@ class VoiceLoopActivity : Activity() {
             interpretationText.text = message
             lastSpeechText = message
             speechOutput.speak(message)
-            statusText.text = "Лимит ИИ: ${quota.usedToday}/${quota.dailyLimit} за сегодня."
+            statusText.text = quota.message
             return
         }
 
@@ -723,7 +723,7 @@ class VoiceLoopActivity : Activity() {
         val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
-        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Автоматических повторов и переключения провайдера нет."
+        statusText.text = "Запрос отправлен · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён. Автоматических повторов и переключения провайдера нет."
 
         activeAiCall = try {
             aiProviderClient.stream(

@@ -245,7 +245,7 @@ class AiSettingsActivity : Activity() {
         }
         testCall?.cancel()
         val answer = StringBuilder()
-        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня…"
+        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён…"
         testCall = try {
             client.stream(
                 provider = selectedProvider,
