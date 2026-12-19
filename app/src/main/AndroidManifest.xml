@@ -42,6 +42,11 @@
             android:exported="false"
             android:label="BAZ · Режим разработчика" />
 
+        <activity
+            android:name=".DeveloperActivity"
+            android:exported="false"
+            android:label="BAZ · Режим разработчика" />
+
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
@@ -88,4 +93,4 @@
             android:exported="false"
             android:label="BAZ AI · Провайдеры ИИ" />
     </application>
-</manifest>        <activity\n            android:name=".DeveloperActivity"\n            android:exported="false"\n            android:label="BAZ · Режим разработчика" />\n\n
+</manifest>
