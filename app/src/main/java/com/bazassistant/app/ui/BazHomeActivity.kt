@@ -289,8 +289,8 @@ private fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("БАЗ", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp)
-                    Text("Твой голосовой помощник", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Text("БАЗ", style = MaterialTheme.typography.headlineLarge, letterSpacing = (-1.2).sp)
+                    Text("Твой голосовой помощник", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
                 RoundIconButton("Настройки", "sliders", onSettings)
             }
@@ -322,21 +322,37 @@ private fun HomeScreen(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (modelMissing || modelLoading) {
+            if (modelMissing || modelLoading || hasError) {
                 Spacer(Modifier.height(12.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.surface,
                     shape = BazCardShape,
-                    tonalElevation = 1.dp
+                    tonalElevation = 1.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        0.7.dp,
+                        if (hasError) BazRed.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                    )
                 ) {
                     Column(Modifier.padding(16.dp)) {
-                        Text(if (modelLoading) "Загрузка модели" else "Модель ещё не установлена", fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (modelLoading) "Подготавливаю локальное распознавание. Не закрывай приложение."
-                            else "Установи GigaAM-v4 и Silero VAD в режиме разработчика, чтобы включить офлайн-распознавание.",
+                            when {
+                                hasError -> "Нужна небольшая проверка"
+                                modelLoading -> "Загрузка модели"
+                                else -> "Модель ещё не установлена"
+                            },
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            when {
+                                hasError -> status
+                                modelLoading -> "Подготавливаю локальное распознавание. Не закрывай приложение."
+                                else -> "Установи GigaAM-v4 и Silero VAD в режиме разработчика, чтобы включить офлайн-распознавание."
+                            },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
                         )
                     }
                 }
@@ -344,18 +360,19 @@ private fun HomeScreen(
             Spacer(Modifier.height(22.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 shape = BazCardShape,
-                shadowElevation = 2.dp
+                shadowElevation = 3.dp,
+                border = androidx.compose.foundation.BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
             ) {
-                Column(Modifier.padding(17.dp)) {
-                    Text("ТВОЯ ФРАЗА", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Spacer(Modifier.height(7.dp))
-                    Text(transcript, fontSize = 19.sp, fontWeight = FontWeight.Medium, lineHeight = 25.sp)
-                    HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    Text("ОТВЕТ БАЗ", color = BazBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Spacer(Modifier.height(7.dp))
-                    Text(answer, fontSize = 15.sp, lineHeight = 22.sp)
+                Column(Modifier.padding(18.dp)) {
+                    Text("ТВОЯ ФРАЗА", color = BazAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(transcript, style = MaterialTheme.typography.headlineSmall, lineHeight = 27.sp)
+                    HorizontalDivider(Modifier.padding(vertical = 15.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("ОТВЕТ БАЗ", color = BazAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(answer, style = MaterialTheme.typography.bodyLarge, lineHeight = 23.sp)
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -453,13 +470,17 @@ private fun BazOrb(state: OrbState, modifier: Modifier = Modifier, reduceMotion:
 
 @Composable
 private fun MicDock(listening: Boolean, speaking: Boolean, onClick: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f), shadowElevation = 12.dp) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        shadowElevation = 12.dp,
+        border = androidx.compose.foundation.BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                Modifier.size(66.dp).shadow(10.dp, CircleShape).clip(CircleShape)
+                Modifier.size(68.dp).shadow(12.dp, CircleShape).clip(CircleShape)
                     .background(if (listening) Color(0xFF1E9B71) else BazAccent)
                     .clickable(onClick = onClick),
                 contentAlignment = Alignment.Center
@@ -570,7 +591,7 @@ private fun CommandsSheet() {
         contentPadding = PaddingValues(bottom = 34.dp)
     ) {
         item {
-            Text("Что я умею", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Что я умею", style = MaterialTheme.typography.headlineMedium)
             Text("Примеры команд для голосового управления", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Spacer(Modifier.height(20.dp))
         }
@@ -616,7 +637,7 @@ private fun SettingsScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("‹", fontSize = 32.sp, color = BazBlue, modifier = Modifier.clickable(onClick = onBack).padding(end = 14.dp))
-                Text("Настройки", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
+                Text("Настройки", style = MaterialTheme.typography.headlineMedium, letterSpacing = (-0.7).sp)
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -744,7 +765,7 @@ private fun OnboardingScreen(
     ) {
         BazOrb(OrbState.IDLE, Modifier.size(190.dp), reduceMotion = reduceMotion)
         Spacer(Modifier.height(36.dp))
-        Text(titles[step], fontSize = 29.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+        Text(titles[step], style = MaterialTheme.typography.headlineMedium, lineHeight = 36.sp)
         Spacer(Modifier.height(12.dp))
         Text(descriptions[step], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, lineHeight = 23.sp)
         if (step == 1) {
