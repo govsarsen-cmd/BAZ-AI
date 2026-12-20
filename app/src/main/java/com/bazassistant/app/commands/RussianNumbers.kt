@@ -40,9 +40,18 @@ class RussianNumbers {
         val matches = durationPattern.findAll(text).toList()
 
         if (matches.isEmpty()) {
-            // Natural one-unit forms such as "таймер на час" and "напомни через минуту".
-            val implicit = implicitDurationPattern.find(text) ?: return null
-            return unitMultiplier(implicit.groupValues[1]).toLong()
+            // Natural one-unit forms without a numeral: "на час", "через минуту".
+            // Match complete final tokens instead of relying on a broad regex.
+            val words = text.split(' ').filter { it.isNotBlank() }
+            if (words.size < 2 || words[words.lastIndex - 1] !in setOf("на", "через")) return null
+            val unit = words.last()
+            val implicitUnits = setOf(
+                "секунда", "секунду", "секунды", "секунд", "сек",
+                "минута", "минуту", "минуты", "минут", "мин",
+                "час", "часа", "часов", "ч"
+            )
+            if (unit !in implicitUnits) return null
+            return unitMultiplier(unit).toLong()
         }
 
         var totalSeconds = 0.0
