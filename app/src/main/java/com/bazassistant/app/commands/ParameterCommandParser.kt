@@ -43,14 +43,17 @@ class ParameterCommandParser(
     }
 
     private fun parseSpeed(text: String, prefix: String): Float? {
-        val marker = when (prefix) {
-            "в" -> Regex("\\bв\\s+(.+?)\\s+раза?\\s+(быстрее|медленнее)\\b").find(text)
-            "tts" -> Regex("(?:говори|скорость речи).*?\\bв\\s+(.+?)\\s+раза?\\s+(быстрее|медленнее)\\b").find(text)
-            else -> null
-        } ?: return null
+        // Parse the speed phrase identically for media and TTS. Avoid \b here:
+        // Java's word-boundary behavior around Cyrillic text can be surprising.
+        if (prefix == "tts" && !text.contains("говори") && !text.contains("скорость речи")) return null
+        if (prefix != "tts" && prefix != "в") return null
+
+        val marker = Regex(
+            "(?:^|\\s)в\\s+(.+?)\\s+раз(?:а)?\\s+(быстрее|медленнее)(?:$|\\s)"
+        ).find(text) ?: return null
         val amount = numbers.parseNumber(marker.groupValues[1]) ?: return null
-        val direction = if (marker.groupValues.getOrNull(2) == "медленнее") -1 else 1
-        val factor = if (direction < 0) 1.0 / amount else amount
+        if (amount <= 0.0) return null
+        val factor = if (marker.groupValues[2] == "медленнее") 1.0 / amount else amount
         return factor.toFloat().takeIf { it.isFinite() && it in 0.5f..2.5f }
     }
 
