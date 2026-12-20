@@ -1,10 +1,15 @@
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.compose.compiler)
 }
 
 android {
     namespace = "com.bazassistant.app"
     compileSdk = 36
+
+    buildFeatures {
+        compose = true
+    }
 
     defaultConfig {
         ndk {
@@ -30,8 +35,57 @@ kotlin {
     }
 }
 
+
+val emotionSoundResources = layout.buildDirectory.dir("generated/emotionSounds")
+val downloadEmotionSounds by tasks.registering {
+    outputs.dir(emotionSoundResources)
+    doLast {
+        val rawDir = emotionSoundResources.get().dir("raw").asFile
+        rawDir.mkdirs()
+        val sources = mapOf(
+            "emotion_laugh.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Laughter.ogg",
+            "emotion_chuckle.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/En-us-hehe.ogg",
+            "emotion_sigh.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Three_sighs.ogg",
+            "emotion_hmm.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Mmm_sound.ogg",
+            "emotion_gasp.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Dragon_wheeze.ogg",
+            "emotion_snort.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Nl-snort.ogg"
+        )
+        sources.forEach { (fileName, sourceUrl) ->
+            val target = java.io.File(rawDir, fileName)
+            if (!target.isFile || target.length() < 1_000L) {
+                val connection = java.net.URL(sourceUrl).openConnection().apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "BAZ-Android/1.0 (emotion sound assets)")
+                }
+                connection.getInputStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            check(target.length() > 1_000L) { "Emotion audio asset is missing or too small: $fileName" }
+        }
+    }
+}
+
+android.sourceSets.getByName("main").res.srcDir(emotionSoundResources)
+tasks.named("preBuild").configure {
+    dependsOn(downloadEmotionSounds)
+}
+
 dependencies {
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.animation)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.kotlinx.coroutines.android)
+    testImplementation("junit:junit:4.13.2")
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation("androidx.core:core:1.17.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
 }

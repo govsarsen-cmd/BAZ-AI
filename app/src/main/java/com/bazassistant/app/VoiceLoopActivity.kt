@@ -31,6 +31,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
 import com.bazassistant.app.commands.LocalCommandEngine
+import com.bazassistant.app.performance.PerfMonitor
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiSettingsActivity
@@ -42,6 +43,7 @@ import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProviderStreamListener
 import okhttp3.Call
 import android.view.View
+import kotlin.math.abs
 
 /**
  * Stage 4: button-activated local voice loop.
@@ -49,6 +51,9 @@ import android.view.View
  * Audio is processed in RAM only; optional cloud requests receive recognized text, never audio.
  */
 class VoiceLoopActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
+    private val returnTranscriptOnly: Boolean by lazy { intent.getBooleanExtra(EXTRA_RETURN_TRANSCRIPT, false) }
+    private val developerPanelMode: Boolean by lazy { intent.getBooleanExtra(EXTRA_DEVELOPER_PANEL, false) }
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val FEATURE_DIM = 64
@@ -57,6 +62,9 @@ class VoiceLoopActivity : Activity() {
         private const val MAX_LISTEN_SECONDS = 20
         private const val PICK_VAD = 8401
         private const val REQUEST_MIC = 8402
+        const val EXTRA_RETURN_TRANSCRIPT = "baz_return_transcript"
+        const val EXTRA_RECOGNIZED_TEXT = "baz_recognized_text"
+        const val EXTRA_DEVELOPER_PANEL = "baz_developer_panel"
     }
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -70,6 +78,7 @@ class VoiceLoopActivity : Activity() {
     private lateinit var interpretationText: TextView
     private lateinit var vadButton: Button
     private lateinit var listenButton: Button
+    private var assistantOrb: BazMotionOrbView? = null
 
     @Volatile private var isListening = false
     @Volatile private var audioRecord: AudioRecord? = null
@@ -88,8 +97,19 @@ class VoiceLoopActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BazAppearance.applySystemBars(this)
         commandEngine = LocalCommandEngine(this)
+        PerfMonitor.initialize(this)
         speechOutput = AndroidSpeechOutput(this)
+        speechOutput.onUtteranceRequested = { PerfMonitor.mark("tts_requested") }
+        speechOutput.onUtteranceStarted = { PerfMonitor.mark("ai_first_audio"); PerfMonitor.mark("tts_first_audio") }
+        speechOutput.onSpeakingChanged = { speaking ->
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    assistantOrb?.setState(if (speaking) BazOrbState.SPEAKING else BazOrbState.IDLE)
+                }
+            }
+        }
         aiCredentialStore = AiCredentialStore(this)
         aiProviderClient = AiProviderClient(this)
         title = "BAZ · Stage 6"
@@ -98,25 +118,37 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun buildScreen() {
+        if (returnTranscriptOnly) {
+            buildChatInputScreen()
+            return
+        }
+        if (!developerPanelMode) {
+            buildVoiceAssistantScreen()
+            return
+        }
+        buildDeveloperDiagnosticsScreen()
+    }
+
+    private fun buildDeveloperDiagnosticsScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(palette.background)
         }
-        root.addView(makeText("BAZ · STAGE 6", 13f, 0xFF3769B4.toInt(), true))
-        root.addView(makeText("Кнопочный Voice Loop", 26f, 0xFF142238.toInt(), true, 6))
+        root.addView(makeText("BAZ · STAGE 6", 13f, palette.accent, true))
+        root.addView(makeText("Кнопочный Voice Loop", 26f, palette.primary, true, 6))
         root.addView(makeText(
             "Нажми кнопку, произнеси команду и замолчи. Сначала BAZ проверит локальные команды; " +
                 "только если команда не распознана, после отдельного согласия может отправить в выбранный облачный ИИ " +
                 "распознанный текст и ограниченную историю. Аудио остаётся в RAM.",
-            14f, 0xFF485970.toInt(), false, 10
+            14f, palette.muted, false, 10
         ))
 
-        filesText = makeText("Проверка моделей…", 13f, 0xFF263B59.toInt(), false, 14)
+        filesText = makeText("Проверка моделей…", 13f, palette.primary, false, 14)
         root.addView(filesText)
         vadButton = makeButton("ВЫБРАТЬ silero_vad.int8.onnx") { chooseVadFile() }
         root.addView(vadButton, topParams(12))
-        statusText = makeText("Готов к настройке.", 14f, 0xFF8A5A10.toInt(), true, 16)
+        statusText = makeText("Готов к настройке.", 14f, palette.accent, true, 16)
         root.addView(statusText)
         listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
         root.addView(listenButton, topParams(12))
@@ -126,6 +158,8 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeButton("НАСТРОЙКИ ИИ · ПРОВАЙДЕРЫ") {
             startActivity(Intent(this, AiSettingsActivity::class.java))
         }, topParams(8))
+        root.addView(makeButton("ЭКСПОРТ МЕТРИК CSV") { PerfMonitor.exportAndShare(this) }, topParams(8))
+        root.addView(makeButton("P50 / P95 · СТАТИСТИКА") { AlertDialog.Builder(this).setTitle("BAZ Performance").setMessage(PerfMonitor.report()).setPositiveButton("Закрыть", null).show() }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
             aiHistory.clear()
             interpretationText.text = "Контекст разговора очищен."
@@ -136,11 +170,11 @@ class VoiceLoopActivity : Activity() {
         }
         root.addView(cancelAiButton, topParams(8))
 
-        root.addView(makeText("РАСПОЗНАННЫЙ ТЕКСТ", 12f, 0xFF60728B.toInt(), true, 20))
-        transcriptText = makeText("Здесь появится текст твоей команды.", 18f, 0xFF142238.toInt(), true, 6)
+        root.addView(makeText("РАСПОЗНАННЫЙ ТЕКСТ", 12f, palette.accent, true, 20))
+        transcriptText = makeText("Здесь появится текст твоей команды.", 18f, palette.primary, true, 6)
         root.addView(transcriptText)
-        root.addView(makeText("ЛОКАЛЬНОЕ ПОНИМАНИЕ BAZ", 12f, 0xFF60728B.toInt(), true, 20))
-        interpretationText = makeText("Пока команды не выполняются. Здесь будет показано, что именно понял BAZ.", 15f, 0xFF263B59.toInt(), false, 6)
+        root.addView(makeText("ЛОКАЛЬНОЕ ПОНИМАНИЕ BAZ", 12f, palette.accent, true, 20))
+        interpretationText = makeText("Пока команды не выполняются. Здесь будет показано, что именно понял BAZ.", 15f, palette.primary, false, 6)
         root.addView(interpretationText)
         root.addView(makeButton("ОЧИСТИТЬ РЕЗУЛЬТАТ") {
             transcriptText.text = "Здесь появится текст твоей команды."
@@ -150,8 +184,131 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeText(
             "Параметры: 16 кГц · mono · Silero VAD INT8 · тишина 450 мс · GigaAM-v4 CTC E2E INT8 · " +
                 "CPU 3 потока. Аудио хранится только в RAM. Для выхода из прослушивания нажми кнопку ещё раз.",
-            12f, 0xFF6D7B8E.toInt(), false, 18
+            12f, palette.muted, false, 18
         ))
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+
+
+    private fun buildVoiceAssistantScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(26), dp(22), dp(24))
+            setBackgroundColor(palette.background)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(makeText("BAZ", 28f, palette.primary, true))
+        brand.addView(makeText("Голосовой помощник", 12f, palette.muted, false, 1))
+        header.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(makeButton("ИИ") {
+            startActivity(Intent(this, AiSettingsActivity::class.java))
+        })
+        root.addView(header)
+
+        val orb = BazMotionOrbView(this, palette).apply {
+            assistantOrb = this
+            setState(BazOrbState.IDLE)
+            elevation = dp(4).toFloat()
+            setOnClickListener { toggleListening() }
+            contentDescription = "Начать голосовое общение"
+        }
+        root.addView(orb, LinearLayout.LayoutParams(dp(190), dp(190)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            topMargin = dp(38)
+            bottomMargin = dp(22)
+        })
+
+        statusText = makeText("Готов к работе", 16f, palette.primary, true, 4)
+        statusText.gravity = android.view.Gravity.CENTER
+        root.addView(statusText)
+        listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
+        root.addView(listenButton, topParams(18))
+
+        val resultCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(BazAppearance.cardColor(this@VoiceLoopActivity, palette))
+                cornerRadius = dp(18).toFloat()
+            }
+        }
+        resultCard.addView(makeText("ТВОЯ ФРАЗА", 10f, palette.accent, true))
+        transcriptText = makeText("Здесь появится распознанная речь.", 15f, palette.primary, false, 5)
+        resultCard.addView(transcriptText)
+        resultCard.addView(makeText("ОТВЕТ BAZ", 10f, palette.accent, true, 14))
+        interpretationText = makeText("Скажи команду или задай вопрос.", 14f, palette.muted, false, 5)
+        resultCard.addView(interpretationText)
+        root.addView(resultCard, topParams(22))
+
+        filesText = makeText("Проверяю локальные модели…", 11f, palette.muted, false, 16)
+        root.addView(filesText)
+        vadButton = makeButton("ВЫБРАТЬ SILERO VAD") { chooseVadFile() }
+        root.addView(vadButton, topParams(8))
+        cancelAiButton = makeButton("ОТМЕНИТЬ ЗАПРОС") { cancelAiRequest() }.apply {
+            visibility = View.GONE
+        }
+        root.addView(cancelAiButton, topParams(8))
+        root.addView(makeButton("ЗАКРЫТЬ") { finish() }, topParams(8))
+
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        })
+    }
+
+    private fun buildChatInputScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            setBackgroundColor(palette.background)
+        }
+        root.addView(makeText("BAZ", 32f, palette.primary, true))
+        root.addView(makeText("Голосовой ввод", 20f, palette.primary, true, 6))
+        root.addView(makeText(
+            "Произнеси сообщение. BAZ распознает речь на устройстве и вернёт текст в чат.",
+            14f, palette.muted, false, 8
+        ))
+
+        val orb = BazMotionOrbView(this, palette).apply {
+            assistantOrb = this
+            setState(BazOrbState.IDLE)
+            elevation = dp(4).toFloat()
+            setOnClickListener { toggleListening() }
+            contentDescription = "Начать распознавание речи"
+        }
+        root.addView(orb, LinearLayout.LayoutParams(dp(160), dp(160)).apply {
+            topMargin = dp(36)
+            bottomMargin = dp(22)
+        })
+
+        statusText = makeText("Готов к записи.", 15f, palette.muted, true, 4)
+        statusText.gravity = android.view.Gravity.CENTER
+        root.addView(statusText)
+        listenButton = makeButton("НАЧАТЬ ГОВОРИТЬ") { toggleListening() }
+        root.addView(listenButton, topParams(18))
+
+        filesText = makeText("Проверка моделей…", 12f, palette.muted, false, 18)
+        root.addView(filesText)
+        vadButton = makeButton("ВЫБРАТЬ SILERO VAD") { chooseVadFile() }
+        root.addView(vadButton, topParams(10))
+        root.addView(makeButton("НАСТРОИТЬ МОДЕЛЬ GIGAAM") {
+            startActivity(Intent(this, GigaAmTestActivity::class.java))
+        }, topParams(8))
+        root.addView(makeButton("ЗАКРЫТЬ") {
+            setResult(RESULT_CANCELED)
+            finish()
+        }, topParams(8))
+
+        transcriptText = makeText("", 14f, palette.primary, false).apply { visibility = View.GONE }
+        interpretationText = makeText("", 14f, palette.primary, false).apply { visibility = View.GONE }
+        cancelAiButton = makeButton("ОТМЕНИТЬ") { cancelAiRequest() }.apply { visibility = View.GONE }
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -282,6 +439,8 @@ class VoiceLoopActivity : Activity() {
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         speechOutput.stop()
         isListening = true
+        assistantOrb?.setInputLevel(0f)
+        assistantOrb?.setState(BazOrbState.LISTENING)
         listenButton.text = "ОСТАНОВИТЬ ПРОСЛУШИВАНИЕ"
         listenButton.isEnabled = true
         vadButton.isEnabled = false
@@ -296,6 +455,7 @@ class VoiceLoopActivity : Activity() {
 
     private fun stopListeningByUser() {
         isListening = false
+        assistantOrb?.setState(BazOrbState.PROCESSING)
         statusText.text = "Останавливаю прослушивание…"
         try { audioRecord?.stop() } catch (_: Exception) { }
         listenButton.isEnabled = false
@@ -347,6 +507,8 @@ class VoiceLoopActivity : Activity() {
             val shortBuffer = ShortArray(VAD_WINDOW)
             val floatWindow = FloatArray(VAD_WINDOW)
             var filled = 0
+            var absoluteLevelSum = 0f
+            var lastLevelUpdate = 0L
             while (isListening && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
                 val count = localRecorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
@@ -355,10 +517,21 @@ class VoiceLoopActivity : Activity() {
                 }
                 if (count == 0) continue
                 for (i in 0 until count) {
-                    floatWindow[filled++] = shortBuffer[i] / 32768.0F
+                    val sample = shortBuffer[i] / 32768.0F
+                    floatWindow[filled++] = sample
+                    absoluteLevelSum += abs(sample)
                     if (filled == VAD_WINDOW) {
                         val window = floatWindow.copyOf()
                         vad.acceptWaveform(window)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastLevelUpdate >= 96L) {
+                            val level = (absoluteLevelSum / VAD_WINDOW * 4.2f).coerceIn(0f, 1f)
+                            runOnUiThread {
+                                if (isListening) assistantOrb?.setInputLevel(level)
+                            }
+                            lastLevelUpdate = now
+                        }
+                        absoluteLevelSum = 0f
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
@@ -369,6 +542,7 @@ class VoiceLoopActivity : Activity() {
                             vad.pop()
                             if (segment.samples.isNotEmpty()) {
                                 speechSamples = segment.samples
+                                PerfMonitor.begin("local"); PerfMonitor.mark("speech_end"); PerfMonitor.mark("vad_segment")
                                 isListening = false
                                 break
                             }
@@ -395,9 +569,11 @@ class VoiceLoopActivity : Activity() {
             try { vad?.release() } catch (_: Exception) { }
         }
 
+        runOnUiThread { assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
         if (isFinishing || isDestroyed) return
         if (captureError != null) {
+            runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
                 statusText.text = "Ошибка микрофона/VAD: $captureError"
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
@@ -407,6 +583,7 @@ class VoiceLoopActivity : Activity() {
         }
         if (samples == null || samples.size < SAMPLE_RATE / 5) {
             runOnUiThread {
+                assistantOrb?.setState(BazOrbState.IDLE)
                 statusText.text = if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче и сделать паузу." else "Речь не обнаружена. Нажми кнопку и произнеси команду ещё раз."
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
                 refreshFiles()
@@ -418,7 +595,10 @@ class VoiceLoopActivity : Activity() {
 
     private fun recognizeAndInterpret(samples: FloatArray) {
         try {
-            runOnUiThread { statusText.text = "Распознаю фразу локально на GigaAM-v4…" }
+            runOnUiThread {
+                assistantOrb?.setState(BazOrbState.PROCESSING)
+                statusText.text = "Распознаю фразу локально на GigaAM-v4…"
+            }
             var initMs = 0L
             var current = recognizer
             if (current == null) {
@@ -450,10 +630,24 @@ class VoiceLoopActivity : Activity() {
                 current.decode(stream)
                 result = current.getResult(stream).text.trim()
                 decodeMs = (SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000.0
+                PerfMonitor.mark("asr_done")
             } finally {
                 stream.release()
             }
+            if (returnTranscriptOnly) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && result.isNotBlank()) {
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_RECOGNIZED_TEXT, result))
+                    } else {
+                        setResult(RESULT_CANCELED)
+                    }
+                    finish()
+                }
+                return
+            }
             val commandOutcome = commandEngine.execute(result)
+            PerfMonitor.mark("intent_done")
+            if (commandOutcome.handled) PerfMonitor.mark("action_done")
             runOnUiThread {
                 transcriptText.text = if (result.isBlank()) "(пустой результат)" else result
                 statusText.text = "Готово · Stage 6 · ${speechOutput.engineLabel}\n" +
@@ -531,7 +725,7 @@ class VoiceLoopActivity : Activity() {
             interpretationText.text = message
             lastSpeechText = message
             speechOutput.speak(message)
-            statusText.text = "Лимит ИИ: ${quota.usedToday}/${quota.dailyLimit} за сегодня."
+            statusText.text = quota.message
             return
         }
 
@@ -539,8 +733,10 @@ class VoiceLoopActivity : Activity() {
         val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
-        statusText.text = "Запрос отправлен · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня. Автоматических повторов и переключения провайдера нет."
+        statusText.text = "Запрос отправлен · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён. Автоматических повторов и переключения провайдера нет."
 
+        PerfMonitor.setRoute("cloud")
+        PerfMonitor.mark("ai_request")
         activeAiCall = try {
             aiProviderClient.stream(
                 provider = provider,
@@ -549,7 +745,9 @@ class VoiceLoopActivity : Activity() {
                 history = historySnapshot,
                 userMessage = userText,
                 listener = object : AiProviderStreamListener {
+                    private var firstToken = true
                     override fun onDelta(text: String) {
+                        if (firstToken) { firstToken = false; PerfMonitor.mark("ai_first_token") }
                         answer.append(text)
                         val partial = answer.toString()
                         runOnUiThread {
@@ -629,6 +827,9 @@ class VoiceLoopActivity : Activity() {
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
         activeAiCall?.cancel()
+        speechOutput.onSpeakingChanged = null
+        speechOutput.onUtteranceRequested = null
+        speechOutput.onUtteranceStarted = null
         aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()

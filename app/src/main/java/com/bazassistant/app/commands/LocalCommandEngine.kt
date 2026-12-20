@@ -9,6 +9,8 @@ import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import android.view.KeyEvent
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.content.IntentFilter
@@ -37,6 +39,8 @@ data class CommandOutcome(
 class LocalCommandEngine(context: Context) {
     private val appContext = context.applicationContext
     private val numberParser = NumberParser()
+    private val parameterParser = ParameterCommandParser()
+    private val externalMedia = com.bazassistant.app.music.ExternalMediaController(appContext)
     private val appResolver = AppResolver(appContext)
     private val notesStore = LocalNotesStore(appContext)
     private val reminderScheduler = LocalReminderScheduler(appContext)
@@ -69,14 +73,33 @@ class LocalCommandEngine(context: Context) {
         register("VOLUME_UP") { adjustVolume(false) }
         register("APP_LAUNCH") { match ->
             val query = match.slots["app"].orEmpty()
-            val app = appResolver.resolve(query)
-            when {
-                query.isBlank() -> outcome(true, "Не указано приложение.", "Какое приложение открыть?")
-                app == null -> outcome(true, "Не нашёл приложение «$query».", "Не нашёл приложение $query. Назови его точнее.")
-                appResolver.launch(app) -> outcome(true, "Открываю ${app.label}.", "Открываю ${app.label}.")
-                else -> outcome(false, "Не удалось открыть ${app.label}.", "Не удалось открыть ${app.label}.")
+            when (val resolution = appResolver.resolveDetailed(query)) {
+                is AppResolution.Found -> if (appResolver.launch(resolution.app)) {
+                    outcome(true, "Открываю ${resolution.app.label}.", "Открываю ${resolution.app.label}.")
+                } else outcome(false, "Не удалось открыть ${resolution.app.label}.", "Не удалось открыть ${resolution.app.label}.")
+                is AppResolution.Ambiguous -> {
+                    appResolver.setPendingAlias(query, resolution.apps)
+                    val names = resolution.apps.joinToString(" или ") { it.label }
+                    outcome(true, "Нашёл несколько похожих приложений: $names.",
+                        "Ты имеешь в виду $names? Назови нужное приложение.")
+                }
+                AppResolution.Unknown -> {
+                    appResolver.setPendingAlias(query)
+                    outcome(true, "Не нашёл приложение «$query». Назови правильное имя установленного приложения — я его запомню.",
+                        "Не нашёл приложение $query. Как называется нужное приложение? Я запомню ответ.")
+                }
             }
         }
+        register("MUSIC_OPEN") { openMusic() }
+        register("MUSIC_LOCAL") { openMusic() }
+        register("MUSIC_SEARCH_YOUTUBE") { match -> openMusic(match.slots["query"].orEmpty(), com.bazassistant.app.music.MusicActivity.SOURCE_YOUTUBE) }
+        register("MUSIC_SEARCH_SPOTIFY") { match -> openMusic(match.slots["query"].orEmpty(), com.bazassistant.app.music.MusicActivity.SOURCE_SPOTIFY) }
+        register("MUSIC_SEARCH_SOUNDCLOUD") { match -> openMusic(match.slots["query"].orEmpty(), com.bazassistant.app.music.MusicActivity.SOURCE_SOUNDCLOUD) }
+        register("MUSIC_PAUSE") { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Ставлю музыку на паузу.") }
+        register("MUSIC_RESUME") { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY, "Продолжаю воспроизведение.") }
+        register("MUSIC_NEXT") { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Следующий трек.") }
+        register("MUSIC_PREVIOUS") { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Предыдущий трек.") }
+        register("MUSIC_STOP") { musicControl(com.bazassistant.app.music.MusicPlaybackService.ACTION_STOP, "Останавливаю музыку.") }
         register("VOLUME_SET") { match -> setVolumePercent(match.slots["level"].orEmpty()) }
         register("OPEN_SETTINGS") { openSystemSettings(Settings.ACTION_SETTINGS, "системные настройки") }
         register("OPEN_WIFI_SETTINGS") { openSystemSettings(Settings.ACTION_WIFI_SETTINGS, "настройки Wi-Fi") }
@@ -115,6 +138,25 @@ class LocalCommandEngine(context: Context) {
         register("ROUTINE_RUN") { match -> runRoutine(match.slots["name"].orEmpty()) }
     }
 
+    private fun handleParameterCommand(command: ParameterCommand): CommandOutcome {
+        return when (command) {
+            is ParameterCommand.TtsRateSet -> {
+                appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
+                    .edit().putFloat("speech_rate", command.factor).apply()
+                outcome(true, "Скорость речи БАЗ установлена: ${command.factor}×.",
+                    "Хорошо. Буду говорить со скоростью ${command.factor} раза.")
+            }
+            is ParameterCommand.SeekRelative,
+            is ParameterCommand.SeekAbsolute,
+            is ParameterCommand.MediaSpeedSet -> when (val result = externalMedia.execute(command)) {
+                is com.bazassistant.app.music.MediaCommandResult.Success ->
+                    outcome(true, result.message, result.message)
+                is com.bazassistant.app.music.MediaCommandResult.Unavailable ->
+                    outcome(true, result.message, result.message)
+            }
+        }
+    }
+
     private fun dispatchCatalog(text: String): CommandOutcome? {
         val catalog = intentCatalog ?: return null
         return commandHandlers.dispatch(catalog, text)
@@ -131,6 +173,42 @@ class LocalCommandEngine(context: Context) {
         if (text.isBlank()) {
             return outcome(false, "Не расслышал команду. Повтори, пожалуйста.",
                 "Не расслышал команду. Повтори, пожалуйста.")
+        }
+
+        // Device/audio commands are handled before the generic intent catalog.
+        if (text.contains("bluetooth") || text.contains("блютуз")) {
+            if (text.contains("статус") || text.contains("подключ") || text.contains("колонк") ||
+                text.contains("наушник") || text.contains("состояни")) {
+                return openBluetoothStatus()
+            }
+        }
+        if (text.contains("аудиовыход") || text.contains("аудио выход") ||
+            text.contains("маршрут звука") || text.contains("куда выводится звук") ||
+            text.contains("какой выход звука") || text.contains("какие аудиоустройства")) {
+            return queryAudioOutputs()
+        }
+        if (text.contains("выбери устройство вывода") || text.contains("выбрать устройство вывода") ||
+            text.contains("панель вывода") || text.contains("переключить аудиовыход") ||
+            text.contains("выбрать колонку")) {
+            return openOutputPicker()
+        }
+        if (text.contains("media play pause") || text.contains("пауза или продолжить") ||
+            text.contains("переключи воспроизведение")) {
+            return dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "Переключаю воспроизведение.")
+        }
+        if (text.contains("следующий трек") || text.contains("следующая песня") ||
+            text == "media next") {
+            return dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Переключаю на следующий трек.")
+        }
+        if (text.contains("предыдущий трек") || text.contains("предыдущая песня") ||
+            text == "media prev") {
+            return dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Переключаю на предыдущий трек.")
+        }
+
+        appResolver.consumePendingAnswer(text)?.let { return outcome(true, it, it) }
+
+        parameterParser.parse(text)?.let { command ->
+            return handleParameterCommand(command)
         }
 
         if (!customCommandExecution.get()) {
@@ -213,6 +291,73 @@ class LocalCommandEngine(context: Context) {
             "Пока не умею выполнять эту команду. Попробуй проверить заряд батареи, открыть настройки, посчитать пример или поставить таймер.")
     }
 
+    private fun openBluetoothStatus(): CommandOutcome {
+        return try {
+            val intent = Intent(appContext, BluetoothStatusActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
+            outcome(true, "Проверяю состояние Bluetooth. Если потребуется, Android запросит разрешение.", 
+                "Проверяю состояние Bluetooth.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось открыть проверку Bluetooth.", "Не удалось проверить Bluetooth.")
+        }
+    }
+
+    private fun queryAudioOutputs(): CommandOutcome {
+        return try {
+            val manager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val labels = outputs.mapNotNull { device -> audioDeviceLabel(device) }.distinct()
+            val message = if (labels.isEmpty()) "Не удалось определить доступные аудиовыходы."
+                else "Доступные аудиовыходы: " + labels.joinToString(", ") + ". Маршрут не изменял."
+            outcome(true, message, message)
+        } catch (_: Exception) {
+            outcome(false, "Не удалось получить список аудиовыходов.", "Не удалось проверить аудиовыходы.")
+        }
+    }
+
+    private fun audioDeviceLabel(device: AudioDeviceInfo): String? = when (device.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "встроенный динамик"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "разговорный динамик"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "проводная гарнитура"
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB-аудио"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth-аудио"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth-гарнитура"
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth LE-аудио"
+        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI-аудио"
+        AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL -> "линейный аудиовыход"
+        AudioDeviceInfo.TYPE_REMOTE_SUBMIX -> "удалённый аудиовыход"
+        else -> null
+    }
+
+    private fun openOutputPicker(): CommandOutcome {
+        return try {
+            val panelIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_VOLUME)
+            } else {
+                Intent(Settings.ACTION_SOUND_SETTINGS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(panelIntent)
+            outcome(true, "Открываю системную панель звука. Выбери выход вручную; БАЗ не меняет маршрут.", 
+                "Открываю системную панель выбора звука.")
+        } catch (_: Exception) {
+            openSystemSettings(Settings.ACTION_SOUND_SETTINGS, "настройки звука")
+        }
+    }
+
+    private fun dispatchMediaKey(keyCode: Int, message: String): CommandOutcome {
+        return try {
+            val manager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+            val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+            manager.dispatchMediaKeyEvent(down)
+            manager.dispatchMediaKeyEvent(up)
+            outcome(true, message, message)
+        } catch (_: Exception) {
+            outcome(false, "Не удалось отправить команду медиаплееру.", "Не удалось управлять воспроизведением.")
+        }
+    }
+
     private fun openSystemSettings(action: String, label: String): CommandOutcome {
         return try {
             val requested = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -230,6 +375,30 @@ class LocalCommandEngine(context: Context) {
             }
         } catch (_: Exception) {
             outcome(false, "Не удалось открыть $label.", "Не удалось открыть $label.")
+        }
+    }
+
+    private fun openMusic(query: String = "", source: String = com.bazassistant.app.music.MusicActivity.SOURCE_YOUTUBE): CommandOutcome {
+        return try {
+            val intent = Intent(appContext, com.bazassistant.app.music.MusicActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (query.isNotBlank()) intent.putExtra(com.bazassistant.app.music.MusicActivity.EXTRA_QUERY, query)
+            intent.putExtra(com.bazassistant.app.music.MusicActivity.EXTRA_SOURCE, source)
+            appContext.startActivity(intent)
+            outcome(true, "Открываю BAZ Music.", "Открываю BAZ Music.")
+        } catch (_: Exception) {
+            outcome(false, "Не удалось открыть музыкальный раздел.", "Не удалось открыть музыкальный раздел.")
+        }
+    }
+
+    private fun musicControl(action: String, message: String): CommandOutcome {
+        return try {
+            appContext.startService(
+                Intent(appContext, com.bazassistant.app.music.MusicPlaybackService::class.java).setAction(action)
+            )
+            outcome(true, message, message)
+        } catch (_: Exception) {
+            outcome(false, "Не удалось выполнить управление музыкой.", "Не удалось управлять музыкой.")
         }
     }
 

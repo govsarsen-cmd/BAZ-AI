@@ -1,6 +1,8 @@
 package com.bazassistant.app.ai
 
 import android.app.Activity
+import com.bazassistant.app.BazAppearance
+import com.bazassistant.app.BazPalette
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -17,6 +19,7 @@ import android.widget.TextView
 import okhttp3.Call
 
 class AiSettingsActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     private lateinit var credentialStore: AiCredentialStore
     private lateinit var client: AiProviderClient
     private lateinit var providerSpinner: Spinner
@@ -32,6 +35,7 @@ class AiSettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BazAppearance.applySystemBars(this)
         credentialStore = AiCredentialStore(this)
         client = AiProviderClient(this)
         title = "BAZ · Провайдеры ИИ"
@@ -39,6 +43,7 @@ class AiSettingsActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(24))
+            setBackgroundColor(palette.background)
         }
 
         root.addView(text("BAZ AI · MULTI-PROVIDER", 13f, true))
@@ -65,6 +70,9 @@ class AiSettingsActivity : Activity() {
             hint = "Вставь API-ключ"
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(palette.primary)
+            setHintTextColor(palette.muted)
+            setBackgroundColor(palette.surface)
         }
         root.addView(keyInput, params(8))
 
@@ -74,10 +82,15 @@ class AiSettingsActivity : Activity() {
             hint = "32 символа из Cloudflare Dashboard"
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
+            setTextColor(palette.primary)
+            setHintTextColor(palette.muted)
+            setBackgroundColor(palette.surface)
         }
         root.addView(accountIdInput, params(4))
 
         val cloudConsent = CheckBox(this).apply {
+            setTextColor(palette.primary)
+            buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
             text = "Разрешаю отправлять выбранному облачному ИИ только распознанный текст моих несекретных вопросов и ограниченную историю диалога (до 12 сообщений). Аудио, локальные команды, Telegram-уведомления и API-ключи не отправляются. Согласие можно отключить здесь."
             isChecked = AiPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -88,6 +101,8 @@ class AiSettingsActivity : Activity() {
 
         root.addView(text("Сетевое подключение", 18f, true, 18))
         bezmezhauDnsCheckBox = CheckBox(this).apply {
+            setTextColor(palette.primary)
+            buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
             text = "Использовать Bezmezhau DNS-over-HTTPS для запросов ИИ"
             isChecked = AiProviderSettings.isBezmezhauDnsEnabled(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -230,7 +245,7 @@ class AiSettingsActivity : Activity() {
         }
         testCall?.cancel()
         val answer = StringBuilder()
-        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня…"
+        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён…"
         testCall = try {
             client.stream(
                 provider = selectedProvider,
@@ -284,11 +299,17 @@ class AiSettingsActivity : Activity() {
         isAllCaps = false
         setOnClickListener { action() }
         minHeight = dp(48)
+        setTextColor(android.graphics.Color.BLACK)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(palette.accent)
+            cornerRadius = dp(14).toFloat()
+        }
     }
 
     private fun text(value: String, size: Float, bold: Boolean, top: Int = 0): TextView = TextView(this).apply {
         text = value
         textSize = size
+        setTextColor(if (bold) palette.primary else palette.muted)
         if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
         setPadding(0, dp(top), 0, dp(4))
     }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="baz_shortcut_dev_short">Режим разработчика</string>
+    <string name="baz_shortcut_dev_long">Открыть старый интерфейс БАЗ</string>
+</resources>

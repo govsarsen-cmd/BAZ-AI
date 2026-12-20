@@ -15,36 +15,73 @@
     </queries>
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="true" />
 
-    <uses-permission android:name="android.permission.INTERNET" />
-
     <application
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/baz_file_paths" />
+        </provider>
+
+        <meta-data
+            android:name="android.app.shortcuts"
+            android:resource="@xml/baz_shortcuts" />
+
         <activity
-            android:name=".MainActivity"
-            android:exported="true">
+            android:name=".commands.BluetoothStatusActivity"
+            android:exported="false"
+            android:label="BAZ · Bluetooth" />
+
+        <activity
+            android:name=".music.MusicActivity"
+            android:exported="false"
+            android:label="BAZ Music" />
+
+        <activity
+            android:name=".ui.BazHomeActivity"
+            android:exported="true"
+            android:label="БАЗ">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".MainActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".DeveloperActivity"
+            android:exported="false"
+            android:label="BAZ · Режим разработчика" />
         <activity
             android:name=".GigaAmTestActivity"
             android:exported="false"
@@ -61,11 +98,39 @@
             android:name=".VoiceLoopActivity"
             android:exported="false"
             android:label="BAZ Voice Loop" />
+        <activity
+            android:name=".ai.AiSettingsActivity"
+            android:exported="false"
+            android:label="BAZ AI · Провайдеры ИИ" />
+        <activity
+            android:name=".ai.GeminiLiveActivity"
+            android:exported="false"
+            android:label="BAZ · Gemini Live" />
+
+        <service
+            android:name=".music.MusicPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".music.BazNotificationListenerService"
+            android:label="БАЗ · доступ к медиасессиям"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification"
+                android:resource="@xml/baz_notification_listener" />
+        </service>
+
         <service
             android:name=".MicTestService"
             android:description="@string/mic_service_description"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
         <receiver
             android:name=".commands.ReminderReceiver"
             android:enabled="true"
@@ -78,9 +143,5 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-            <activity
-            android:name=".ai.AiSettingsActivity"
-            android:exported="false"
-            android:label="BAZ AI · Провайдеры ИИ" />
     </application>
 </manifest>

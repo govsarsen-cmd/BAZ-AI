@@ -1,19 +1,21 @@
-name: Android compile check
+name: Android build check
 
 on:
   pull_request:
     branches:
       - main
+      - feature/device-control-center
   push:
     branches:
       - feature/extensible-local-command-engine
       - feature/device-control-center
+      - feature/premium-redesign-with-developer-mode
 
 permissions:
   contents: read
 
 jobs:
-  compile:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -35,5 +37,19 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
+      - name: Run unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
       - name: Compile debug Kotlin
         run: gradle --no-daemon :app:compileDebugKotlin
+
+      - name: Assemble debug APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: BAZ-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

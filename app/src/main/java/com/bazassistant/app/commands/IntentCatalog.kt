@@ -41,7 +41,7 @@ class IntentCatalog private constructor(private val definitions: List<IntentDefi
 
     private fun matchPattern(definition: IntentDefinition, rawPattern: String, text: String): IntentMatch? {
         val pattern = normalize(rawPattern)
-        val slotRegex = Regex("\\{([a-zA-Z0-9_]+)}")
+        val slotRegex = Regex("\\{([a-zA-Z0-9_]+)\\}")
         val slotNames = mutableListOf<String>()
         val regex = StringBuilder("^")
         var cursor = 0

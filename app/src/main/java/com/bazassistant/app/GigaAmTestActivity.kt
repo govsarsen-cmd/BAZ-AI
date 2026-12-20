@@ -31,6 +31,7 @@ import java.util.concurrent.Executors
  * Audio is captured and kept in RAM only; it is never written to disk or uploaded.
  */
 class GigaAmTestActivity : Activity() {
+    private val palette: BazPalette by lazy { BazAppearance.palette(this) }
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val FEATURE_DIM = 64
@@ -63,6 +64,7 @@ class GigaAmTestActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BazAppearance.applySystemBars(this)
         title = "GigaAM-v4 · тест ASR"
         buildScreen()
         refreshFilesStatus()
@@ -72,22 +74,23 @@ class GigaAmTestActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(28))
+            setBackgroundColor(palette.background)
         }
 
-        root.addView(makeText("BAZ · STAGE 2", 13f, 0xFF5C8FE8.toInt(), true))
-        root.addView(makeText("Тест GigaAM-v4", 27f, 0xFF162238.toInt(), true, 6))
+        root.addView(makeText("BAZ · STAGE 2", 13f, palette.accent, true))
+        root.addView(makeText("Тест GigaAM-v4", 27f, palette.primary, true, 6))
         root.addView(makeText(
             "Офлайн-распознавание одной фразы на телефоне. Модель и словарь копируются в приватную папку BAZ. " +
                 "Микрофонный звук остаётся только в оперативной памяти и не сохраняется.",
-            14f, 0xFF46566D.toInt(), false, 10
+            14f, palette.muted, false, 10
         ))
 
-        filesText = makeText("Проверка файлов модели…", 13f, 0xFF24344D.toInt(), false, 14)
+        filesText = makeText("Проверка файлов модели…", 13f, palette.primary, false, 14)
         root.addView(filesText)
         root.addView(makeButton("ВЫБРАТЬ model.int8.onnx") { chooseFile(PICK_MODEL) }.withTopMargin(12))
         root.addView(makeButton("ВЫБРАТЬ tokens.txt") { chooseFile(PICK_TOKENS) }.withTopMargin(8))
 
-        statusText = makeText("Сначала выбери оба файла модели.", 14f, 0xFF81551A.toInt(), true, 18)
+        statusText = makeText("Сначала выбери оба файла модели.", 14f, palette.accent, true, 18)
         root.addView(statusText)
 
         recordButton = makeButton("НАЧАТЬ ЗАПИСЬ ФРАЗЫ") { toggleRecording() }
@@ -104,13 +107,13 @@ class GigaAmTestActivity : Activity() {
             recognizeButton.isEnabled = false
         }.withTopMargin(8))
 
-        resultText = makeText("Результат появится здесь.", 17f, 0xFF142033.toInt(), true, 18)
+        resultText = makeText("Результат появится здесь.", 17f, palette.primary, true, 18)
         root.addView(resultText)
 
         root.addView(makeText(
             "Параметры теста: 16 кГц · mono · PCM 16-bit · NeMo CTC · 64 mel-признака · CPU · 3 потока. " +
                 "Максимальная длина одной записи — 20 секунд.",
-            12f, 0xFF66758A.toInt(), false, 18
+            12f, palette.muted, false, 18
         ))
 
         setContentView(ScrollView(this).apply { addView(root) })
@@ -466,6 +469,11 @@ class GigaAmTestActivity : Activity() {
         textSize = 13f
         setOnClickListener { onClick() }
         minHeight = dp(50)
+        setTextColor(android.graphics.Color.BLACK)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(palette.accent)
+            cornerRadius = dp(14).toFloat()
+        }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT

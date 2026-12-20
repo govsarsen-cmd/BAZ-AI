@@ -18,7 +18,8 @@ enum class AiProvider(
         id = "gemini",
         displayName = "Google Gemini",
         defaultModel = "gemini-3.8-flash",
-        models = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")
+        // Gemini 2.5 Flash was retired from the Gemini Developer API on 2026-12-01.
+        models = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite")
     ),
     CLOUDFLARE(
         id = "cloudflare",

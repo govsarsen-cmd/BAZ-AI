@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="baz_developer_mode"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/baz_shortcut_dev_short"
+        android:shortcutLongLabel="@string/baz_shortcut_dev_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.bazassistant.app"
+            android:targetClass="com.bazassistant.app.MainActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>
