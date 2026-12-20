@@ -135,6 +135,44 @@ fun BazSettingsScreen(
             }
         }
 
+        SettingsHeading("СТИЛЬ ОБЩЕНИЯ БАЗ")
+        SettingsPanel {
+            var persona by remember { mutableStateOf(AiPersonaSettings.selected(context)) }
+            var personaMenu by remember { mutableStateOf(false) }
+            Text("Как БАЗ будет общаться", fontWeight = FontWeight.SemiBold)
+            Box {
+                OutlinedButton(
+                    onClick = { personaMenu = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(AiPersonaSettings.label(persona), modifier = Modifier.weight(1f))
+                    Text("⌄")
+                }
+                DropdownMenu(expanded = personaMenu, onDismissRequest = { personaMenu = false }) {
+                    AiPersona.values().forEach { option ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(AiPersonaSettings.label(option), fontWeight = FontWeight.Medium)
+                                    Text(AiPersonaSettings.description(option), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            onClick = {
+                                persona = option
+                                AiPersonaSettings.setSelected(context, option)
+                                personaMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+            Text(
+                "Стиль применяется к новым облачным ответам Gemini и другим подключённым ИИ. На локальные команды телефона он не влияет.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         SettingsHeading("ОБЛАЧНЫЙ ИИ")
         SettingsPanel {
             Row(verticalAlignment = Alignment.CenterVertically) {
