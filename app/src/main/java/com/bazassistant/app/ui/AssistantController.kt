@@ -306,6 +306,7 @@ class AssistantController(
             val shortBuffer = ShortArray(VAD_WINDOW)
             val floatWindow = FloatArray(VAD_WINDOW)
             var filled = 0
+            var sumSquares = 0.0
             while (listening && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
                 val count = localRecorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
@@ -315,10 +316,14 @@ class AssistantController(
                 if (count == 0) continue
 
                 for (i in 0 until count) {
-                    floatWindow[filled++] = shortBuffer[i] / 32768.0F
+                    val sample = shortBuffer[i] / 32768.0F
+                    floatWindow[filled++] = sample
+                    val sampleAsDouble = sample.toDouble()
+                    sumSquares += sampleAsDouble * sampleAsDouble
                     if (filled == VAD_WINDOW) {
                         vad.acceptWaveform(floatWindow.copyOf())
-                        val rms = kotlin.math.sqrt(floatWindow.sumOf { (it * it).toDouble() } / floatWindow.size).toFloat()
+                        val rms = kotlin.math.sqrt(sumSquares / VAD_WINDOW).toFloat()
+                        sumSquares = 0.0
                         if (listening) transition(AssistantUiEvent.LevelChanged(rms.coerceIn(0f, 1f)))
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
