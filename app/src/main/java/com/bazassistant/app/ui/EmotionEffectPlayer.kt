@@ -7,15 +7,13 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 
-/**
- * Plays short prerecorded human vocal reactions bundled as generated raw OGG resources.
- * Playback is local and does not use the network.
- */
+/** Plays short prerecorded human vocal reactions bundled as OGG resources. */
 class EmotionEffectPlayer(context: Context) {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var activePlayer: MediaPlayer? = null
     private var stopTask: Runnable? = null
+    private var completion: (() -> Unit)? = null
 
     private val resourceNames = mapOf(
         "laugh" to "emotion_laugh",
@@ -26,11 +24,10 @@ class EmotionEffectPlayer(context: Context) {
         "snort" to "emotion_snort"
     )
 
-    fun play(tag: String): Boolean {
+    /** Returns false if the tag/resource cannot be played. Callback runs after playback. */
+    fun play(tag: String, onComplete: (() -> Unit)? = null): Boolean {
         val resourceName = resourceNames[tag] ?: return false
-        val resourceId = appContext.resources.getIdentifier(
-            resourceName, "raw", appContext.packageName
-        )
+        val resourceId = appContext.resources.getIdentifier(resourceName, "raw", appContext.packageName)
         if (resourceId == 0) return false
 
         stop()
@@ -51,31 +48,24 @@ class EmotionEffectPlayer(context: Context) {
                     }
                     prepared.start()
                     val stop = Runnable {
-                        if (activePlayer === prepared) stop()
+                        if (activePlayer === prepared) finish(prepared, notify = true)
                     }
                     stopTask = stop
-                    // Keep reactions short even when a source recording contains several takes.
+                    // Source recordings may contain several takes; cap a reaction at 2.4 seconds.
                     main.postDelayed(stop, 2_400L)
                 }
                 setOnCompletionListener { completed ->
-                    if (activePlayer === completed) {
-                        stopTask?.let(main::removeCallbacks)
-                        stopTask = null
-                        activePlayer = null
-                        completed.release()
-                    }
+                    if (activePlayer === completed) finish(completed, notify = true)
+                    else completed.release()
                 }
                 setOnErrorListener { failed, _, _ ->
-                    if (activePlayer === failed) {
-                        activePlayer = null
-                        stopTask?.let(main::removeCallbacks)
-                        stopTask = null
-                    }
-                    failed.release()
+                    if (activePlayer === failed) finish(failed, notify = true)
+                    else failed.release()
                     true
                 }
             }
             activePlayer = player
+            completion = onComplete
             player.prepareAsync()
             true
         } catch (_: Exception) {
@@ -84,11 +74,25 @@ class EmotionEffectPlayer(context: Context) {
         }
     }
 
+    private fun finish(player: MediaPlayer, notify: Boolean) {
+        if (activePlayer !== player) return
+        activePlayer = null
+        stopTask?.let(main::removeCallbacks)
+        stopTask = null
+        try { player.release() } catch (_: Exception) { }
+        val callback = if (notify) completion else null
+        completion = null
+        callback?.invoke()
+    }
+
+    /** Stops immediately and intentionally does not invoke the completion callback. */
     fun stop() {
         stopTask?.let(main::removeCallbacks)
         stopTask = null
-        activePlayer?.let { player ->
-            activePlayer = null
+        val player = activePlayer
+        activePlayer = null
+        completion = null
+        if (player != null) {
             try {
                 if (player.isPlaying) player.stop()
             } catch (_: IllegalStateException) {
