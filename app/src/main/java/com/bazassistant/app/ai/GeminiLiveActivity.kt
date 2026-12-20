@@ -20,6 +20,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import okhttp3.OkHttpClient
+import okhttp3.dnsoverhttps.DnsOverHttps
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -29,6 +31,7 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Gemini Live native-audio session. Microphone PCM is streamed directly to Google's
@@ -37,15 +40,30 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GeminiLiveActivity : ComponentActivity() {
     private var credentials: AiProviderCredentials? = null
     private val http by lazy {
-        OkHttpClient.Builder()
+        val builder = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
-            .build()
+
+        if (AiProviderSettings.isBezmezhauDnsEnabled(this)) {
+            val bootstrapClient = OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+                .build()
+            val doh = DnsOverHttps.Builder()
+                .client(bootstrapClient)
+                .url("https://dns.bezmezhau.com/dns-query".toHttpUrl())
+                .build()
+            builder.dns(doh)
+        }
+        builder.build()
     }
     private val audioExecutor = Executors.newSingleThreadExecutor()
     private val playbackExecutor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
+    private val playbackEpoch = AtomicLong(0L)
     private var socket: WebSocket? = null
     private var recorder: AudioRecord? = null
     private var player: AudioTrack? = null
@@ -190,7 +208,12 @@ class GeminiLiveActivity : ComponentActivity() {
                     }
                     val serverContent = message.optJSONObject("serverContent") ?: return
                     if (serverContent.optBoolean("interrupted")) {
-                        playbackExecutor.execute { try { player?.pause(); player?.flush(); player?.play() } catch (_: Exception) { } }
+                        val newEpoch = playbackEpoch.incrementAndGet()
+                        playbackExecutor.execute {
+                            if (newEpoch == playbackEpoch.get()) {
+                                try { player?.pause(); player?.flush(); player?.play() } catch (_: Exception) { }
+                            }
+                        }
                     }
                     val inputText = serverContent.optJSONObject("inputTranscription")?.optString("text").orEmpty()
                     val outputText = serverContent.optJSONObject("outputTranscription")?.optString("text").orEmpty()
@@ -206,7 +229,10 @@ class GeminiLiveActivity : ComponentActivity() {
                         val encoded = inline.optString("data")
                         if (encoded.isNotBlank()) {
                             val pcm = Base64.decode(encoded, Base64.DEFAULT)
-                            playbackExecutor.execute { playPcm(pcm) }
+                            val epoch = playbackEpoch.get()
+                            playbackExecutor.execute {
+                                if (epoch == playbackEpoch.get()) playPcm(pcm)
+                            }
                         }
                     }
                 } catch (error: Exception) {
@@ -262,7 +288,7 @@ class GeminiLiveActivity : ComponentActivity() {
                         .put("mimeType", "audio/pcm;rate=16000")
                         .put("data", Base64.encodeToString(pcm, Base64.NO_WRAP))
                     webSocket.send(JSONObject().put("realtimeInput",
-                        JSONObject().put("mediaChunks", org.json.JSONArray().put(chunk))).toString())
+                        JSONObject().put("audio", chunk)).toString())
                 }
             } catch (error: Exception) {
                 if (running.get()) disconnectLive("Ошибка микрофона: ${error.message ?: "неизвестная ошибка"}")
@@ -304,6 +330,7 @@ class GeminiLiveActivity : ComponentActivity() {
 
     private fun disconnectLive(message: String) {
         running.set(false)
+        playbackEpoch.incrementAndGet()
         setupComplete = false
         try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.release() } catch (_: Exception) { }
@@ -341,6 +368,6 @@ class GeminiLiveActivity : ComponentActivity() {
         const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
         const val INPUT_RATE = 16_000
         const val OUTPUT_RATE = 24_000
-        const val INPUT_CHUNK_SAMPLES = 1_600
+        const val INPUT_CHUNK_SAMPLES = 320
     }
 }
