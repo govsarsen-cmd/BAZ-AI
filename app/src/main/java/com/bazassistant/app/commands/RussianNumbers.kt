@@ -26,11 +26,7 @@ class RussianNumbers {
             val value = units[word] ?: tens[word] ?: hundreds[word]
             if (value != null) {
                 found = true
-                if (value >= 100) {
-                    group += value
-                } else {
-                    group += value
-                }
+                group += value
             } else if (word == "тысяча" || word == "тысячи" || word == "тысяч") {
                 total += (if (group == 0L) 1L else group) * 1_000L
                 group = 0L
@@ -41,23 +37,22 @@ class RussianNumbers {
 
     fun parseDurationSeconds(raw: String): Long? {
         val text = normalize(raw)
-        val match = Regex("(\\d+(?:[.,]\\d+)?|[\\p{L} ]+?)\\s*(секунд\\w*|сек\\b|минут\\w*|мин\\b|час\\w*|ч\\b)").find(text)
-            ?: return null
-        val amountText = match.groupValues[1].trim()
-        val unit = match.groupValues[2]
-        val amount = parseNumber(amountText) ?: when {
-            amountText.contains("полчас") -> 0.5
-            amountText.contains("полмин") -> 0.5
-            else -> null
-        } ?: return null
-        val multiplier = when {
-            unit.startsWith("час") || unit == "ч" -> 3_600.0
-            unit.startsWith("мин") -> 60.0
-            else -> 1.0
+        val matches = durationPattern.findAll(text).toList()
+
+        if (matches.isEmpty()) {
+            // Natural one-unit forms such as "таймер на час" and "напомни через минуту".
+            val implicit = implicitDurationPattern.find(text) ?: return null
+            return unitMultiplier(implicit.groupValues[1]).toLong()
         }
-        val seconds = amount * multiplier
-        if (!seconds.isFinite() || seconds < 1.0 || seconds > 86_400.0) return null
-        return seconds.toLong().coerceAtLeast(1L)
+
+        var totalSeconds = 0.0
+        for (match in matches) {
+            val amount = parseNumber(match.groupValues[1]) ?: return null
+            totalSeconds += amount * unitMultiplier(match.groupValues[2])
+            if (!totalSeconds.isFinite() || totalSeconds > 86_400.0) return null
+        }
+        if (totalSeconds < 1.0) return null
+        return totalSeconds.toLong().coerceAtLeast(1L)
     }
 
     fun parseFactor(raw: String): Double? {
@@ -66,6 +61,12 @@ class RussianNumbers {
         if (percent != null) return percent.groupValues[1].replace(',', '.').toDoubleOrNull()?.div(100.0)
         val factor = parseNumber(text) ?: return null
         return factor.takeIf { it > 0.0 && it <= 10.0 }
+    }
+
+    private fun unitMultiplier(unit: String): Double = when {
+        unit.startsWith("час") || unit == "ч" -> 3_600.0
+        unit.startsWith("мин") -> 60.0
+        else -> 1.0
     }
 
     private fun normalize(raw: String): String =
@@ -96,5 +97,14 @@ class RussianNumbers {
             "пятьсот" to 500L, "шестьсот" to 600L, "семьсот" to 700L,
             "восемьсот" to 800L, "девятьсот" to 900L
         )
+        private val durationPattern: Regex by lazy {
+            val numberWords = (units.keys + tens.keys + hundreds.keys +
+                setOf("полтора", "полторы", "пол")).sortedByDescending { it.length }
+                .joinToString("|") { Regex.escape(it) }
+            val amount = "(?:\\\\d+(?:[.,]\\\\d+)?|(?:$numberWords)(?:\\\\s+(?:$numberWords))*)"
+            Regex("($amount)\\\\s*(секунд\\\\w*|сек\\\\b|минут\\\\w*|мин\\\\b|час\\\\w*|ч\\\\b)")
+        }
+        private val implicitDurationPattern =
+            Regex("(?:^|\\\\s)(?:на|через)\\\\s+(секунд\\\\w*|сек\\\\b|минут\\\\w*|мин\\\\b|час\\\\w*|ч\\\\b)(?:$|\\\\s)")
     }
 }
