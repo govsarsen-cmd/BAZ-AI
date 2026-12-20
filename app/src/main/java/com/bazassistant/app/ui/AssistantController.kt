@@ -456,7 +456,12 @@ class AssistantController(
 
     private fun requestCloudAnswer(userText: String) {
         transition(AssistantUiEvent.CloudStarted)
+        // A newer question supersedes the previous cloud request. Increment the generation
+        // before cancellation so any late callback from the old call is ignored.
         val requestId = ++requestGeneration
+        activeAiCall?.cancel()
+        activeAiCall = null
+
         if (AiPrivacy.looksSensitive(userText)) {
             deliverAnswer("Похоже, в запросе есть личные или секретные данные. Я не отправил его в облако.")
             return
@@ -522,10 +527,12 @@ class AssistantController(
                     }
                 }
             )
-            if (requestId == requestGeneration) activeAiCall = request else request.cancel()
+            if (requestId == requestGeneration && !closed) activeAiCall = request else request.cancel()
         } catch (error: Exception) {
-            activeAiCall = null
-            deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
+            if (requestId == requestGeneration && !closed) {
+                activeAiCall = null
+                deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
+            }
         }
     }
 
