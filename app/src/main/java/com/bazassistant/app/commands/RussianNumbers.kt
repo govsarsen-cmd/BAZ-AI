@@ -101,10 +101,10 @@ class RussianNumbers {
             val numberWords = (units.keys + tens.keys + hundreds.keys +
                 setOf("полтора", "полторы", "пол")).sortedByDescending { it.length }
                 .joinToString("|") { Regex.escape(it) }
-            val amount = "(?:\\\\d+(?:[.,]\\\\d+)?|(?:$numberWords)(?:\\\\s+(?:$numberWords))*)"
-            Regex("($amount)\\\\s*(секунд\\\\w*|сек\\\\b|минут\\\\w*|мин\\\\b|час\\\\w*|ч\\\\b)")
+            val amount = """(?:\\d+(?:[.,]\\d+)?|(?:$numberWords)(?:\\s+(?:$numberWords))*)"""
+            Regex("""($amount)\\s*(секунд\\w*|сек\\b|минут\\w*|мин\\b|час\\w*|ч\\b)""")
         }
         private val implicitDurationPattern =
-            Regex("(?:^|\\\\s)(?:на|через)\\\\s+(секунд\\\\w*|сек\\\\b|минут\\\\w*|мин\\\\b|час\\\\w*|ч\\\\b)(?:$|\\\\s)")
+            Regex("""(?:^|\\s)(?:на|через)\\s+(секунд\\w*|сек\\b|минут\\w*|мин\\b|час\\w*|ч\\b)(?:$|\\s)""")
     }
 }
