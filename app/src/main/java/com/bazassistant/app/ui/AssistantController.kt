@@ -69,6 +69,12 @@ class AssistantController(
     private val worker = Executors.newSingleThreadExecutor()
     private val commandEngine = LocalCommandEngine(appContext)
     private val speechOutput = AndroidSpeechOutput(appContext)
+    private val emotionEffectPlayer = EmotionEffectPlayer(appContext)
+    private val pendingSpeechChunks = java.util.ArrayDeque<String>()
+    private val pendingEmotionEffects = java.util.ArrayDeque<String>()
+    private var minimumEmotionSentenceGap = 2
+    private var sentencesSinceEmotionEffect = 0
+    @Volatile private var speechSequenceActive = false
     private val credentialsStore = AiCredentialStore(appContext)
     private val aiClient = AiProviderClient(appContext)
     private val aiHistory = mutableListOf<AiChatMessage>()
@@ -104,11 +110,16 @@ class AssistantController(
             post {
                 if (!closed) {
                     listener.onSpeakingChanged(speaking)
-                    listener.onState(if (speaking) "Озвучиваю ответ…" else "Готово", false)
                     if (speaking) {
+                        listener.onState("Озвучиваю ответ…", false)
                         mutableDebugTimings.value = mutableDebugTimings.value + ("sound_started_after_answer_ms" to (SystemClock.elapsedRealtime() - answerReadyAtElapsed).coerceAtLeast(0L))
+                        transition(AssistantUiEvent.OutputStarted)
+                    } else if (speechSequenceActive) {
+                        advanceSpeechSequence()
+                    } else {
+                        listener.onState("Готово", false)
+                        transition(AssistantUiEvent.OutputFinished)
                     }
-                    transition(if (speaking) AssistantUiEvent.OutputStarted else AssistantUiEvent.OutputFinished)
                 }
             }
         }
@@ -184,6 +195,7 @@ class AssistantController(
 
         activeAiCall?.cancel()
         activeAiCall = null
+        clearSpeechSequence()
         speechOutput.stop()
         listening = true
         mutableUiState.value = AssistantUiState.Listening(0f)
@@ -223,6 +235,7 @@ class AssistantController(
     }
 
     fun stopSpeaking() {
+        clearSpeechSequence()
         speechOutput.stop()
         listener.onSpeakingChanged(false)
         transition(AssistantUiEvent.OutputFinished)
@@ -231,6 +244,7 @@ class AssistantController(
     fun submitText(text: String) {
         val phrase = text.trim()
         if (phrase.isBlank() || closed) return
+        clearSpeechSequence()
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
         mutableTranscript.value = phrase
@@ -244,6 +258,7 @@ class AssistantController(
         requestGeneration += 1
         activeAiCall?.cancel()
         activeAiCall = null
+        clearSpeechSequence()
         speechOutput.stop()
         listening = false
         transition(AssistantUiEvent.Reset)
@@ -565,30 +580,66 @@ class AssistantController(
             listener.onState("Готово · ${speechOutput.engineLabel}")
             answerReadyAtElapsed = SystemClock.elapsedRealtime()
             val chunks = SentenceChunker.split(text)
+            clearSpeechSequence()
             if (chunks.isNotEmpty()) {
                 if (speechEndedAt > 0L) {
                     mutableDebugTimings.value = mutableDebugTimings.value + ("answer_ready_after_speech_ms" to (answerReadyAtElapsed - speechEndedAt).coerceAtLeast(0L))
                 }
-                val minimumSentenceGap = appContext.getSharedPreferences(
+                minimumEmotionSentenceGap = appContext.getSharedPreferences(
                     "baz_voice_preferences", Context.MODE_PRIVATE
                 ).getInt("emotion_effect_sentence_gap", 2).coerceAtLeast(2)
-                var sentencesSinceEffect = 0
-                var effectIndex = 0
-                chunks.forEachIndexed { index, chunk ->
-                    if (index == 0) {
-                        speechOutput.speak(chunk)
-                    } else {
-                        if (effectIndex < emotionEffects.size && sentencesSinceEffect >= minimumSentenceGap) {
-                            EmotionEffectSpeech.phrase(emotionEffects[effectIndex])?.let(speechOutput::enqueue)
-                            effectIndex++
-                            sentencesSinceEffect = 0
-                        }
-                        speechOutput.enqueue(chunk)
-                    }
-                    sentencesSinceEffect++
-                }
+                sentencesSinceEmotionEffect = 1
+                pendingSpeechChunks.addAll(chunks.drop(1))
+                pendingEmotionEffects.addAll(emotionEffects)
+                speechSequenceActive = true
+                speechOutput.speak(chunks.first())
             } else transition(AssistantUiEvent.OutputFinished)
         }
+    }
+
+    /** Called only after the current TTS sentence has completed. */
+    private fun advanceSpeechSequence() {
+        if (closed || !speechSequenceActive) return
+        if (pendingSpeechChunks.isEmpty()) {
+            speechSequenceActive = false
+            transition(AssistantUiEvent.OutputFinished)
+            listener.onState("Готово", false)
+            return
+        }
+
+        val shouldPlayEffect = pendingEmotionEffects.isNotEmpty() &&
+            sentencesSinceEmotionEffect >= minimumEmotionSentenceGap
+        if (shouldPlayEffect) {
+            val tag = pendingEmotionEffects.removeFirst()
+            sentencesSinceEmotionEffect = 0
+            val started = emotionEffectPlayer.play(tag) {
+                main.post {
+                    if (!closed && speechSequenceActive) speakNextQueuedSentence()
+                }
+            }
+            if (started) return
+        }
+        speakNextQueuedSentence()
+    }
+
+    private fun speakNextQueuedSentence() {
+        if (closed || !speechSequenceActive) return
+        if (pendingSpeechChunks.isEmpty()) {
+            speechSequenceActive = false
+            transition(AssistantUiEvent.OutputFinished)
+            listener.onState("Готово", false)
+            return
+        }
+        val next = pendingSpeechChunks.removeFirst()
+        sentencesSinceEmotionEffect++
+        speechOutput.speak(next)
+    }
+
+    private fun clearSpeechSequence() {
+        speechSequenceActive = false
+        pendingSpeechChunks.clear()
+        pendingEmotionEffects.clear()
+        emotionEffectPlayer.stop()
     }
 
     fun clearConversation() {
@@ -637,8 +688,10 @@ class AssistantController(
         } catch (_: Exception) { }
         activeAiCall?.cancel()
         activeAiCall = null
+        clearSpeechSequence()
         speechOutput.onSpeakingChanged = null
         speechOutput.shutdown()
+        emotionEffectPlayer.release()
         aiClient.shutdown()
         try {
             worker.execute {
