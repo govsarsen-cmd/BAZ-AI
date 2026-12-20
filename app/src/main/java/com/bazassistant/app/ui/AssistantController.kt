@@ -390,7 +390,7 @@ class AssistantController(
             modelConfig = OfflineModelConfig(
                 nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
                 tokens = tokensFile.absolutePath,
-                numThreads = 3,
+                numThreads = 2,
                 debug = false,
                 provider = "cpu",
                 modelType = "nemo_ctc"
@@ -409,7 +409,7 @@ class AssistantController(
                         modelConfig = OfflineModelConfig(
                             nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
                             tokens = tokensFile.absolutePath,
-                            numThreads = 3,
+                            numThreads = 2,
                             debug = false,
                             provider = "cpu",
                             modelType = "nemo_ctc"
