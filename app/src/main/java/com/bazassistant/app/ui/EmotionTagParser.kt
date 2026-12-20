@@ -51,8 +51,8 @@ class EmotionTagParser(
                     pending.append(char)
                     val candidate = pending.substring(1, pending.length - 1)
                     if (candidate.matches(Regex("[a-z]{1,10}"))) {
-                        flushText(events)
                         if (candidate in ALLOWED_TAGS) {
+                            flushText(events)
                             events += Event.Effect(candidate)
                         } else {
                             unknownTagCount++
