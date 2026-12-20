@@ -462,8 +462,10 @@ class AssistantController(
         activeAiCall?.cancel()
         activeAiCall = null
 
-        if (AiPrivacy.looksSensitive(userText)) {
-            deliverAnswer("Похоже, в запросе есть личные или секретные данные. Я не отправил его в облако.")
+        val sensitiveContext = AiPrivacy.looksSensitive(userText) ||
+            synchronized(historyLock) { aiHistory.any { AiPrivacy.looksSensitive(it.content) } }
+        if (sensitiveContext) {
+            deliverAnswer("В запросе или истории диалога могут быть личные или секретные данные. Я не отправил их в облако.")
             return
         }
         if (!AiPrivacy.isCloudTextAllowed(appContext)) {
