@@ -10,6 +10,7 @@ on:
       - feature/extensible-local-command-engine
       - feature/device-control-center
       - feature/premium-redesign-with-developer-mode
+      - feature/openwakeword-hey-baz
 
 permissions:
   contents: read
