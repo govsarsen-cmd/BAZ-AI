@@ -37,6 +37,9 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
+      - name: Run unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
       - name: Compile debug Kotlin
         run: gradle --no-daemon :app:compileDebugKotlin
 
