@@ -51,7 +51,9 @@ class OpenWakeWordEngine(context: Context) : Closeable {
 
     fun stop() {
         synchronized(lock) {
-            detector?.stop()
+            detector?.let { current ->
+                try { current.stop() } finally { current.release() }
+            }
             detector = null
         }
     }
