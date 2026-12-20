@@ -1,3 +1,6 @@
+import java.io.File
+import java.net.URL
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -51,9 +54,9 @@ val downloadEmotionSounds by tasks.registering {
             "emotion_snort.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Nl-snort.ogg"
         )
         sources.forEach { (fileName, sourceUrl) ->
-            val target = java.io.File(rawDir, fileName)
+            val target = File(rawDir, fileName)
             if (!target.isFile || target.length() < 1_000L) {
-                val connection = java.net.URL(sourceUrl).openConnection().apply {
+                val connection = URL(sourceUrl).openConnection().apply {
                     connectTimeout = 15_000
                     readTimeout = 30_000
                     setRequestProperty("User-Agent", "BAZ-Android/1.0 (emotion sound assets)")
