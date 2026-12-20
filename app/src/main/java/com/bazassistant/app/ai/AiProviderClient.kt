@@ -24,14 +24,13 @@ interface AiProviderStreamListener {
 
 /**
  * Common OpenAI-compatible streaming transport for Groq, Gemini, Cloudflare Workers AI,
- * and the existing OpenRouter route. Requests are never retried or silently rerouted.
+ * and OpenRouter. Requests are never retried or silently rerouted.
  */
 class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
     private val executor = Executors.newCachedThreadPool()
 
-    // Lazy construction means a DNS preference changed in settings is read when
-    // the first request is made, not when the activity creates this client.
+    // Read DNS preference when the first request is made.
     private val httpDelegate = lazy {
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -41,8 +40,6 @@ class AiProviderClient(context: Context? = null) {
             .retryOnConnectionFailure(false)
 
         if (appContext != null && AiProviderSettings.isBezmezhauDnsEnabled(appContext)) {
-            // Bootstrap DoH with Android's system resolver to resolve the DoH hostname.
-            // The main provider client then resolves provider hosts through Bezmezhau.
             val bootstrapClient = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -69,7 +66,7 @@ class AiProviderClient(context: Context? = null) {
         maxTokens: Int = 512,
         systemPrompt: String? = null
     ): Call {
-        require(model in provider.models) { "Выбранная модель не поддерживается настройками BAZ." }
+        require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
         if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
             throw IllegalArgumentException("Для Cloudflare нужен Account ID.")
         }
@@ -117,13 +114,9 @@ class AiProviderClient(context: Context? = null) {
             .header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
 
-        // Google AI Studio authorization keys (AQ.*) must be sent as API keys,
-        // not as OAuth Bearer tokens. Other OpenAI-compatible providers use Bearer.
-        if (provider == AiProvider.GEMINI) {
-            requestBuilder.header("x-goog-api-key", credentials.apiKey)
-        } else {
-            requestBuilder.header("Authorization", "Bearer ${credentials.apiKey}")
-        }
+        // Gemini's OpenAI-compatible endpoint expects the API key as a Bearer token.
+        // x-goog-api-key is used by the native Gemini REST endpoints, not this route.
+        requestBuilder.header("Authorization", "Bearer ${credentials.apiKey}")
 
         if (provider == AiProvider.OPENROUTER) {
             requestBuilder
@@ -136,52 +129,109 @@ class AiProviderClient(context: Context? = null) {
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
-                        // Read the provider's error response so the UI can show the actual API reason.
                         val errorBody = response.body?.string()?.take(1200).orEmpty()
                         throw IOException(
                             httpError(
                                 provider,
                                 response.code,
                                 response.header("Retry-After"),
-                                errorBody
+                                errorBody,
+                                credentials.apiKey
                             )
                         )
                     }
+
                     val source = response.body?.source()
                         ?: throw IOException("${provider.displayName} вернул пустой ответ.")
+
                     var receivedText = false
-                    while (!call.isCanceled()) {
-                        val line = source.readUtf8Line() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val data = line.removePrefix("data:").trim()
-                        if (data.isEmpty()) continue
-                        if (data == "[DONE]") break
+                    var streamFinished = false
+                    val eventData = StringBuilder()
+
+                    fun consumeEvent(rawData: String) {
+                        val data = rawData.trim()
+                        if (data.isEmpty()) return
+                        if (data == "[DONE]") {
+                            streamFinished = true
+                            return
+                        }
+
                         val json = try {
                             JSONObject(data)
                         } catch (_: Exception) {
-                            continue
+                            throw IOException("${provider.displayName} прислал некорректное событие потокового ответа.")
                         }
-                        if (json.has("error")) {
-                            throw IOException("${provider.displayName} сообщил об ошибке потока.")
+
+                        val errorObject = json.optJSONObject("error")
+                        if (errorObject != null) {
+                            val detail = errorObject.optString("message")
+                                .takeIf { it.isNotBlank() }
+                                ?: "Подробности ошибки не предоставлены."
+                            throw IOException("${provider.displayName}: ${redact(detail, credentials.apiKey)}")
                         }
-                        val delta = json.optJSONArray("choices")?.optJSONObject(0)
-                            ?.optJSONObject("delta") ?: continue
-                        val content = extractContent(delta.opt("content"))
+
+                        val choices = json.optJSONArray("choices") ?: return
+                        if (choices.length() == 0) return
+                        val choice = choices.optJSONObject(0) ?: return
+                        val delta = choice.optJSONObject("delta")
+                        val content = extractContent(delta?.opt("content"))
                         if (content.isNotEmpty()) {
                             receivedText = true
                             listener.onDelta(content)
                         }
+
+                        val finishReason = choice.opt("finish_reason")
+                        if (finishReason != null &&
+                            finishReason != JSONObject.NULL &&
+                            finishReason.toString().isNotBlank()
+                        ) {
+                            streamFinished = true
+                        }
+                    }
+
+                    while (!call.isCanceled() && !streamFinished) {
+                        val line = source.readUtf8Line() ?: break
+                        if (line.isEmpty()) {
+                            if (eventData.isNotEmpty()) {
+                                consumeEvent(eventData.toString())
+                                eventData.setLength(0)
+                            }
+                            continue
+                        }
+                        if (line.startsWith(":")) continue // SSE comment / keep-alive
+                        if (line.startsWith("data:")) {
+                            if (eventData.isNotEmpty()) eventData.append('\n')
+                            eventData.append(line.substring(5).trimStart())
+                        }
+                    }
+
+                    // Some servers close immediately after the final data line without a blank line.
+                    if (!call.isCanceled() && !streamFinished && eventData.isNotEmpty()) {
+                        consumeEvent(eventData.toString())
                     }
                     if (call.isCanceled()) return@execute
-                    if (!receivedText) throw IOException("${provider.displayName} не прислал текстовый ответ.")
+                    if (!receivedText) {
+                        throw IOException("${provider.displayName} не прислал текстовый ответ.")
+                    }
+                    if (!streamFinished) {
+                        throw IOException(
+                            "Потоковый ответ ${provider.displayName} оборвался до сигнала завершения. " +
+                                "Полученный фрагмент не будет принят за полный ответ."
+                        )
+                    }
                 }
                 if (!call.isCanceled()) listener.onComplete()
             } catch (error: Exception) {
                 if (!call.isCanceled()) {
                     val message = when (error) {
-                        is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
-                            friendlyError(provider, error)
-                        else -> error.message ?: friendlyError(provider, error)
+                        is java.net.SocketTimeoutException ->
+                            "Истекло время ожидания ответа ${provider.displayName}."
+                        is java.net.UnknownHostException ->
+                            "Нет соединения с интернетом или не найден сервер ${provider.displayName}."
+                        else -> redact(
+                            error.message ?: "Не удалось выполнить запрос к ${provider.displayName}.",
+                            credentials.apiKey
+                        )
                     }
                     listener.onError(message)
                 }
@@ -215,10 +265,11 @@ class AiProviderClient(context: Context? = null) {
         provider: AiProvider,
         code: Int,
         retryAfter: String?,
-        errorBody: String
+        errorBody: String,
+        apiKey: String
     ): String {
         val name = provider.displayName
-        val details = errorBody.ifBlank { "Подробности не предоставлены сервером." }
+        val details = redact(errorBody, apiKey).ifBlank { "Подробности не предоставлены сервером." }
         return when (code) {
             400 -> "$name отклонил запрос (HTTP 400). Причина от сервера: $details"
             401, 403 -> "$name отклонил ключ или доступ (HTTP $code). $details"
@@ -234,9 +285,7 @@ class AiProviderClient(context: Context? = null) {
         }
     }
 
-    private fun friendlyError(provider: AiProvider, error: Exception): String = when (error) {
-        is java.net.SocketTimeoutException -> "Истекло время ожидания ответа ${provider.displayName}."
-        is java.net.UnknownHostException -> "Нет соединения с интернетом или не найден сервер ${provider.displayName}."
-        else -> "Не удалось выполнить запрос к ${provider.displayName}."
-    }
+    private fun redact(value: String, apiKey: String): String =
+        if (apiKey.isBlank()) value else value.replace(apiKey, "[API-ключ скрыт]")
+
 }
