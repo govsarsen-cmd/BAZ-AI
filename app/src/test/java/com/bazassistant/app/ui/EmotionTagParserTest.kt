@@ -7,24 +7,21 @@ class EmotionTagParserTest {
     @Test
     fun parsesTagSplitAcrossFragments() {
         val parser = EmotionTagParser()
-        assertEquals(emptyList<EmotionTagParser.Event>(), parser.feed("Hello [la"))
+        assertEquals(listOf(EmotionTagParser.Event.Text("Hello ")), parser.feed("Hello [la"))
         assertEquals(
             listOf(
-                EmotionTagParser.Event.Text("Hello "),
-                EmotionTagParser.Event.Effect("laugh")
+                EmotionTagParser.Event.Effect("laugh"),
+                EmotionTagParser.Event.Text(" world")
             ),
             parser.feed("ugh] world")
         )
-        assertEquals(listOf(EmotionTagParser.Event.Text(" world")), parser.finish())
+        assertEquals(emptyList<EmotionTagParser.Event>(), parser.finish())
     }
 
     @Test
     fun discardsUnknownWellFormedTagsAndCountsThem() {
         val parser = EmotionTagParser()
-        assertEquals(
-            listOf(EmotionTagParser.Event.Text("A  B")),
-            parser.feed("A [abc] B")
-        )
+        assertEquals(listOf(EmotionTagParser.Event.Text("A  B")), parser.feed("A [abc] B"))
         assertEquals(1, parser.unknownTagCount)
     }
 
@@ -41,11 +38,8 @@ class EmotionTagParserTest {
     @Test
     fun flushesUnclosedTagAtEndOfStream() {
         val parser = EmotionTagParser()
-        assertEquals(emptyList<EmotionTagParser.Event>(), parser.feed("Answer [lau"))
-        assertEquals(
-            listOf(EmotionTagParser.Event.Text("Answer [lau")),
-            parser.finish()
-        )
+        assertEquals(listOf(EmotionTagParser.Event.Text("Answer ")), parser.feed("Answer [lau"))
+        assertEquals(listOf(EmotionTagParser.Event.Text("[lau")), parser.finish())
     }
 
     @Test
@@ -60,9 +54,6 @@ class EmotionTagParserTest {
     @Test
     fun preservesPunctuationInsideNonTagBrackets() {
         val parser = EmotionTagParser()
-        assertEquals(
-            listOf(EmotionTagParser.Event.Text("[см. выше]")),
-            parser.feed("[см. выше]")
-        )
+        assertEquals(listOf(EmotionTagParser.Event.Text("[см. выше]")), parser.feed("[см. выше]"))
     }
 }
