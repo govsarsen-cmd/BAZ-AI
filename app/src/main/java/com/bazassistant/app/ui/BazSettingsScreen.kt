@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bazassistant.app.ai.AiCredentialStore
 import com.bazassistant.app.ai.AiPrivacy
+import com.bazassistant.app.ai.AiPersona
+import com.bazassistant.app.ai.AiPersonaSettings
 import com.bazassistant.app.ai.AiProviderSettings
 import com.bazassistant.app.ai.OpenRouterQuota
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
