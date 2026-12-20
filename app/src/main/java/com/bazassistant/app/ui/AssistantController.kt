@@ -493,6 +493,8 @@ class AssistantController(
         }
 
         val answer = StringBuilder()
+        val emotionParser = EmotionTagParser()
+        val emotionEffects = mutableListOf<String>()
         val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
         emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.")
         try {
@@ -505,7 +507,12 @@ class AssistantController(
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
                         if (closed || requestId != requestGeneration) return
-                        answer.append(text)
+                        emotionParser.feed(text).forEach { event ->
+                            when (event) {
+                                is EmotionTagParser.Event.Text -> answer.append(event.value)
+                                is EmotionTagParser.Event.Effect -> emotionEffects += event.tag
+                            }
+                        }
                         val partial = answer.toString()
                         mutableAnswer.value = partial
                         post { if (!closed) listener.onAnswer(partial) }
@@ -514,6 +521,12 @@ class AssistantController(
                     override fun onComplete() {
                         if (closed || requestId != requestGeneration) return
                         activeAiCall = null
+                        emotionParser.finish().forEach { event ->
+                            when (event) {
+                                is EmotionTagParser.Event.Text -> answer.append(event.value)
+                                is EmotionTagParser.Event.Effect -> emotionEffects += event.tag
+                            }
+                        }
                         val fullAnswer = answer.toString().trim()
                         if (fullAnswer.isBlank()) {
                             deliverAnswer("ИИ вернул пустой ответ. Попробуй переформулировать вопрос.")
@@ -524,7 +537,7 @@ class AssistantController(
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
                         }
-                        deliverAnswer(fullAnswer)
+                        deliverAnswer(fullAnswer, emotionEffects.toList())
                     }
 
                     override fun onError(message: String) {
@@ -543,7 +556,7 @@ class AssistantController(
         }
     }
 
-    private fun deliverAnswer(text: String) {
+    private fun deliverAnswer(text: String, emotionEffects: List<String> = emptyList()) {
         if (closed) return
         post {
             if (closed) return@post
@@ -556,8 +569,24 @@ class AssistantController(
                 if (speechEndedAt > 0L) {
                     mutableDebugTimings.value = mutableDebugTimings.value + ("answer_ready_after_speech_ms" to (answerReadyAtElapsed - speechEndedAt).coerceAtLeast(0L))
                 }
-                speechOutput.speak(chunks.first())
-                chunks.drop(1).forEach { speechOutput.enqueue(it) }
+                val minimumSentenceGap = appContext.getSharedPreferences(
+                    "baz_voice_preferences", Context.MODE_PRIVATE
+                ).getInt("emotion_effect_sentence_gap", 2).coerceAtLeast(2)
+                var sentencesSinceEffect = 0
+                var effectIndex = 0
+                chunks.forEachIndexed { index, chunk ->
+                    if (index == 0) {
+                        speechOutput.speak(chunk)
+                    } else {
+                        if (effectIndex < emotionEffects.size && sentencesSinceEffect >= minimumSentenceGap) {
+                            EmotionEffectSpeech.phrase(emotionEffects[effectIndex])?.let(speechOutput::enqueue)
+                            effectIndex++
+                            sentencesSinceEffect = 0
+                        }
+                        speechOutput.enqueue(chunk)
+                    }
+                    sentencesSinceEffect++
+                }
             } else transition(AssistantUiEvent.OutputFinished)
         }
     }
