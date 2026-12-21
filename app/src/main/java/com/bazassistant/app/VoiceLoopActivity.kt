@@ -836,8 +836,11 @@ class VoiceLoopActivity : Activity() {
         interpretationText.text = "Запрос отменён."
     }
     override fun onPause() {
-        // A button-activated listening session must not continue after the screen is left.
+        // This legacy developer screen is also screen-bound: stop capture, cloud calls,
+        // and speech output when another Activity or app takes focus.
         if (isListening) stopListeningByUser()
+        cancelAiRequest()
+        speechOutput.stop()
         super.onPause()
     }
 
