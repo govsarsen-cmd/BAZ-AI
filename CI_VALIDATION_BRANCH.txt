@@ -1,0 +1,1 @@
+Temporary validation branch marker. This file exists only to trigger Android CI against the isolated Gemini reliability changes. Do not merge this branch.
