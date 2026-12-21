@@ -334,7 +334,7 @@ class GeminiLiveActivity : ComponentActivity() {
                         try {
                             playbackExecutor.execute {
                                 if (isCurrent(webSocket) && epoch == playbackEpoch.get()) {
-                                    playPcm(pcm, sessionId, webSocket)
+                                    playPcm(pcm, sessionId, webSocket, epoch)
                                 }
                             }
                         } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -452,52 +452,82 @@ class GeminiLiveActivity : ComponentActivity() {
         }
     }
 
-    private fun playPcm(pcm: ByteArray, sessionId: Long, webSocket: WebSocket) {
-        if (!isCurrentSession(sessionId, webSocket)) return
-        synchronized(playerLock) {
-            if (!isCurrentSession(sessionId, webSocket)) return
-            try {
-                var track = player
-                if (track == null) {
-                    val min = AudioTrack.getMinBufferSize(
-                        GeminiLiveProtocol.OUTPUT_RATE,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    )
-                    if (min <= 0) throw IllegalStateException("AudioTrack buffer: $min")
-                    track = AudioTrack.Builder()
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
+    private fun playPcm(
+        pcm: ByteArray,
+        sessionId: Long,
+        webSocket: WebSocket,
+        expectedPlaybackEpoch: Long
+    ) {
+        if (pcm.isEmpty()) return
+        var offset = 0
+
+        try {
+            // Complete partial non-blocking writes in the playback worker. The lock protects
+            // only track creation/write/release; it is never held while waiting for buffer space.
+            while (
+                offset < pcm.size &&
+                isCurrentSession(sessionId, webSocket) &&
+                playbackEpoch.get() == expectedPlaybackEpoch &&
+                !Thread.currentThread().isInterrupted
+            ) {
+                val written = synchronized(playerLock) {
+                    if (!isCurrentSession(sessionId, webSocket) ||
+                        playbackEpoch.get() != expectedPlaybackEpoch
+                    ) return
+
+                    var track = player
+                    if (track == null) {
+                        val min = AudioTrack.getMinBufferSize(
+                            GeminiLiveProtocol.OUTPUT_RATE,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
                         )
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setSampleRate(GeminiLiveProtocol.OUTPUT_RATE)
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(maxOf(min, pcm.size * 4))
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .build()
-                    if (track.state != AudioTrack.STATE_INITIALIZED) {
-                        track.release()
-                        throw IllegalStateException("AudioTrack не инициализировался")
+                        if (min <= 0) throw IllegalStateException("AudioTrack buffer: $min")
+                        track = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setSampleRate(GeminiLiveProtocol.OUTPUT_RATE)
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(maxOf(min, pcm.size * 4))
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                        if (track.state != AudioTrack.STATE_INITIALIZED) {
+                            track.release()
+                            throw IllegalStateException("AudioTrack не инициализировался")
+                        }
+                        player = track
+                        track.play()
                     }
-                    player = track
-                    track.play()
+                    track.write(
+                        pcm,
+                        offset,
+                        pcm.size - offset,
+                        AudioTrack.WRITE_NON_BLOCKING
+                    )
                 }
-                // Never hold playerLock while waiting for the hardware buffer. Live PCM is
-                // real-time data: if the device is behind, a short chunk may be dropped
-                // rather than freezing the Stop button or blocking teardown on the UI thread.
-                val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
-                if (written < 0) throw IllegalStateException("AudioTrack.write вернул код $written")
-            } catch (error: Exception) {
-                if (isCurrentSession(sessionId, webSocket)) {
-                    setStatus("Ошибка воспроизведения Gemini: ${error.message ?: "неизвестная ошибка"}")
+
+                when {
+                    written < 0 -> throw IllegalStateException("AudioTrack.write вернул код $written")
+                    written == 0 -> Thread.sleep(2L)
+                    else -> offset += written
                 }
+            }
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (error: Exception) {
+            if (isCurrentSession(sessionId, webSocket) &&
+                playbackEpoch.get() == expectedPlaybackEpoch
+            ) {
+                setStatus("Ошибка воспроизведения Gemini: ${error.message ?: "неизвестная ошибка"}")
             }
         }
     }
