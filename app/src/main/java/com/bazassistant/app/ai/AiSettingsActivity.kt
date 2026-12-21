@@ -148,6 +148,11 @@ class AiSettingsActivity : Activity() {
             12f, false, 2
         ))
 
+        root.addView(text(
+            "Важно: Google Search grounding для Gemini 3.x через API недоступен на бесплатном уровне и возвращает HTTP 429. Используй этот переключатель только для проекта с уже разрешённым платным доступом; поисковые запросы могут тарифицироваться отдельно от токенов модели.",
+            12f, false, 2
+        ))
+
         root.addView(makeButton("СОХРАНИТЬ ДАННЫЕ ПРОВАЙДЕРА") {
             saveCredentials()
         }, params(10))
