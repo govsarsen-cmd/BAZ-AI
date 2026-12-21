@@ -18,10 +18,11 @@ object AiPrivacy {
         Regex("(?i)\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"),
         Regex("(?i)\\bya29\\.[A-Za-z0-9_-]{20,}\\b"),
         Regex("(?i)\\b(authorization\\s*[:=]\\s*bearer|bearer)\\s+[A-Za-z0-9._~+/-]{16,}"),
-        Regex("(?i)\\b(api[- ]?ключ|api[- ]?key|пароль|токен|token|секретный ключ|secret)\\b\\s*[:=]\\s*\\S+"),
+        // Do not use Java's ASCII-oriented word boundary around Russian words.
+        Regex("(?i)(?<![\\p{L}\\p{N}_])(api[- _]?ключ|api[- _]?key|пароль|токен|token|секретный ключ|secret)(?![\\p{L}\\p{N}_])\\s*[:=]\\s*\\S+"),
         Regex("-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-        Regex("(?i)\\b(номер карты|банковский сч[её]т|cvv|cvc|паспорт|снилс)\\b"),
-        Regex("(?i)\\b(диагноз|болезнь|лекарств|медицин|результат анализов|симптомы)\\b")
+        Regex("(?i)(?<![\\p{L}\\p{N}_])(номер\\s+карты|банковский\\s+сч[её]т|cvv|cvc|паспорт|снилс)(?![\\p{L}\\p{N}_])"),
+        Regex("(?i)(?<![\\p{L}\\p{N}_])(диагноз|болезнь|лекарств\\p{L}*|медицин\\p{L}*|результат\\s+анализов|симптом\\p{L}*)(?![\\p{L}\\p{N}_])")
     )
 
     fun isCloudTextAllowed(context: Context): Boolean = context.applicationContext
