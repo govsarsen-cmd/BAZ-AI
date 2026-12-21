@@ -24,7 +24,7 @@ fun BazModelInstallScreen(
     val scope = rememberCoroutineScope()
     var modelReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/model.int8.onnx").let { it.isFile && it.length() > 100_000_000L }) }
     var tokensReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/tokens.txt").let { it.isFile && it.length() >= 100L }) }
-    var vadReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/silero_vad.int8.onnx").let { it.isFile && it.length() in 50_000L..2_000_000L }) }
+    var vadReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/silero_vad.int8.onnx").let { it.isFile && it.length() in 50_000L..5_000_000L }) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Выбери три файла модели. Они будут скопированы во внутреннюю память приложения.") }
 
