@@ -30,8 +30,21 @@ class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
     private val executor = Executors.newCachedThreadPool()
 
-    // Read DNS preference when the first request is made.
-    private val httpDelegate = lazy {
+    // Re-check the preference for every new request so settings changes take effect
+    // without requiring the Activity or voice controller to be recreated.
+    @Volatile private var configuredDnsEnabled: Boolean? = null
+    @Volatile private var httpClient: OkHttpClient? = null
+
+    @Synchronized
+    private fun getHttpClient(): OkHttpClient {
+        val dnsEnabled = appContext?.let(AiProviderSettings::isBezmezhauDnsEnabled) ?: false
+        val current = httpClient
+        if (current != null && configuredDnsEnabled == dnsEnabled) return current
+
+        // Cancel calls using the previous resolver. New calls will use the new setting.
+        current?.dispatcher?.cancelAll()
+        current?.connectionPool?.evictAll()
+
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -39,7 +52,7 @@ class AiProviderClient(context: Context? = null) {
             .callTimeout(90, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
 
-        if (appContext != null && AiProviderSettings.isBezmezhauDnsEnabled(appContext)) {
+        if (dnsEnabled) {
             val bootstrapClient = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -52,9 +65,12 @@ class AiProviderClient(context: Context? = null) {
                 .build()
             builder.dns(doh)
         }
-        builder.build()
+
+        return builder.build().also {
+            configuredDnsEnabled = dnsEnabled
+            httpClient = it
+        }
     }
-    private val http: OkHttpClient by httpDelegate
 
     fun stream(
         provider: AiProvider,
@@ -67,6 +83,14 @@ class AiProviderClient(context: Context? = null) {
         systemPrompt: String? = null
     ): Call {
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
+        require(credentials.apiKey.length >= 12 && '\\r' !in credentials.apiKey && '\\n' !in credentials.apiKey) {
+            "API-ключ отсутствует или содержит недопустимые символы."
+        }
+        if (provider.requiresAccountId) {
+            require(credentials.accountId?.matches(CLOUDFLARE_ACCOUNT_ID) == true) {
+                "Cloudflare Account ID должен содержать 32 шестнадцатеричных символа."
+            }
+        }
         require(!AiPrivacy.looksSensitive(userMessage)) {
             "Запрос содержит возможные личные или секретные данные; отправка заблокирована."
         }
@@ -126,7 +150,7 @@ class AiProviderClient(context: Context? = null) {
                 .header("X-Title", "BAZ AI")
         }
 
-        val call = http.newCall(requestBuilder.build())
+        val call = getHttpClient().newCall(requestBuilder.build())
         executor.execute {
             try {
                 call.execute().use { response ->
@@ -244,10 +268,16 @@ class AiProviderClient(context: Context? = null) {
 
     fun shutdown() {
         executor.shutdownNow()
-        if (httpDelegate.isInitialized()) {
-            http.dispatcher.cancelAll()
-            http.connectionPool.evictAll()
+        synchronized(this) {
+            httpClient?.dispatcher?.cancelAll()
+            httpClient?.connectionPool?.evictAll()
+            httpClient = null
+            configuredDnsEnabled = null
         }
+    }
+
+    private companion object {
+        val CLOUDFLARE_ACCOUNT_ID = Regex("(?i)^[0-9a-f]{32}$")
     }
 
     private fun extractContent(value: Any?): String {
