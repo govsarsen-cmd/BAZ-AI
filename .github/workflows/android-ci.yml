@@ -6,6 +6,7 @@ on:
       - main
       - feature/device-control-center
       - feature/premium-redesign-with-developer-mode
+      - ci/gemini-validation-base
   push:
     branches:
       - feature/extensible-local-command-engine
