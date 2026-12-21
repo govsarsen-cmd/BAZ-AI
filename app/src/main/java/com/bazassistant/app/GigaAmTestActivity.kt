@@ -302,6 +302,10 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun beginRecording() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            statusText.text = "Для ASR-теста необходимо разрешение на микрофон."
+            return
+        }
         if (!modelFile.isFile || !tokensFile.isFile) {
             statusText.text = "Сначала выбери model.int8.onnx и tokens.txt."
             return
