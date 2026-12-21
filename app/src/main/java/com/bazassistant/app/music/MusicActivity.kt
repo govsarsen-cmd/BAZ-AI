@@ -117,8 +117,9 @@ class MusicActivity : Activity() {
         val serviceIntent = Intent(this, MusicPlaybackService::class.java)
             .setAction(MusicPlaybackService.ACTION_PLAY)
             .putStringArrayListExtra(MusicPlaybackService.EXTRA_QUEUE, ArrayList(uris.map(Uri::toString)))
-        startMusicService(serviceIntent)
-        status?.text = "Запущено: ${uris.size} трек(ов). Управление доступно в уведомлении."
+        if (startMusicService(serviceIntent)) {
+            status?.text = "Запущено: ${uris.size} трек(ов). Управление доступно в уведомлении."
+        }
     }
 
     private fun search(source: String, query: String) {
@@ -154,12 +155,12 @@ class MusicActivity : Activity() {
         }
     }
 
-    private fun startMusicService(intent: Intent) {
-        try {
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Не удалось запустить музыкальный плеер.", Toast.LENGTH_SHORT).show()
-        }
+    private fun startMusicService(intent: Intent): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        true
+    } catch (_: Exception) {
+        Toast.makeText(this, "Не удалось запустить музыкальный плеер.", Toast.LENGTH_SHORT).show()
+        false
     }
 
     private fun button(title: String, click: () -> Unit) = Button(this).apply {
