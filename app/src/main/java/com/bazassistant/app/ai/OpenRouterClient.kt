@@ -1,5 +1,6 @@
 package com.bazassistant.app.ai
 
+import android.content.Context
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -17,8 +18,13 @@ interface OpenRouterStreamListener {
     fun onError(message: String)
 }
 
-/** OpenRouter chat-completions client using Server-Sent Events. */
-class OpenRouterClient {
+/**
+ * Legacy OpenRouter transport retained for source compatibility.
+ * New code must use AiProviderClient, which shares privacy and provider validation.
+ */
+@Deprecated("Use AiProviderClient with AiCredentialStore instead.")
+class OpenRouterClient(context: Context? = null) {
+    private val appContext = context?.applicationContext
     private val executor = Executors.newCachedThreadPool()
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -34,12 +40,25 @@ class OpenRouterClient {
         userMessage: String,
         listener: OpenRouterStreamListener
     ): Call {
+        val privacyContext = requireNotNull(appContext) {
+            "Legacy OpenRouter transport is disabled without an application Context. Use AiProviderClient."
+        }
+        require(AiPrivacy.isCloudTextAllowed(privacyContext)) {
+            "Облачный ИИ отключён в настройках приватности."
+        }
+        require(apiKey.length >= 12 && '\\r' !in apiKey && '\\n' !in apiKey) {
+            "API-ключ отсутствует или содержит недопустимые символы."
+        }
+        require(!AiPrivacy.looksSensitive(userMessage)) {
+            "Запрос содержит возможные личные или секретные данные; отправка заблокирована."
+        }
+        val safeHistory = AiPrivacy.safeHistory(history)
         val messages = JSONArray()
         messages.put(JSONObject()
             .put("role", "system")
             .put("content", "Ты — голосовой помощник БАЗ. Отвечай естественно и кратко на русском языке, обычно 1–3 предложения. Не используй Markdown, таблицы и длинные вступления. Не утверждай, что выполнил системное действие: ты не управляешь Android напрямую. Не проси пароли, API-ключи, финансовые, медицинские и другие секретные данные. Если запрос требует действия на телефоне, объясни, что пока можешь только подсказать. Telegram-сообщения и личные данные тебе не передаются.")
         )
-        history.takeLast(12).forEach { item ->
+        safeHistory.forEach { item ->
             if (item.role == "user" || item.role == "assistant") {
                 messages.put(JSONObject().put("role", item.role).put("content", item.content))
             }
