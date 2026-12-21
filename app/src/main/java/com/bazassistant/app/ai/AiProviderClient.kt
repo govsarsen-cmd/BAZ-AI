@@ -1,6 +1,8 @@
 package com.bazassistant.app.ai
 
 import android.content.Context
+import android.content.SharedPreferences
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,6 +31,26 @@ interface AiProviderStreamListener {
 class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
     private val executor = Executors.newCachedThreadPool()
+    private val activeCalls = ConcurrentHashMap<Call, AiProviderStreamListener>()
+    private val privacyPreferences: SharedPreferences? = appContext?.getSharedPreferences(
+        AiPrivacy.PREFS,
+        Context.MODE_PRIVATE
+    )
+    private val privacyListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == AiPrivacy.KEY_ALLOW_CLOUD_TEXT && !prefs.getBoolean(key, false)) {
+            // Consent can be revoked while a stream is active, not only before it starts.
+            activeCalls.entries.toList().forEach { (call, callback) ->
+                if (activeCalls.remove(call, callback)) {
+                    call.cancel()
+                    callback.onError("Согласие на облачную обработку отключено. Запрос остановлен.")
+                }
+            }
+        }
+    }
+
+    init {
+        privacyPreferences?.registerOnSharedPreferenceChangeListener(privacyListener)
+    }
 
     // Re-check the preference for every new request so settings changes take effect
     // without requiring the Activity or voice controller to be recreated.
@@ -82,6 +104,12 @@ class AiProviderClient(context: Context? = null) {
         maxTokens: Int = 512,
         systemPrompt: String? = null
     ): Call {
+        val privacyContext = requireNotNull(appContext) {
+            "Для облачных запросов нужен контекст приложения и явное согласие пользователя."
+        }
+        require(AiPrivacy.isCloudTextAllowed(privacyContext)) {
+            "Облачные ответы выключены. Разреши отправку текста в настройках приватности."
+        }
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
         require(credentials.apiKey.length >= 12 && '\r' !in credentials.apiKey && '\n' !in credentials.apiKey) {
             "API-ключ отсутствует или содержит недопустимые символы."
@@ -163,8 +191,13 @@ class AiProviderClient(context: Context? = null) {
         }
 
         val call = getHttpClient().newCall(requestBuilder.build())
+        activeCalls[call] = listener
         executor.execute {
             try {
+                if (call.isCanceled() || !AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                    activeCalls.remove(call)
+                    return@execute
+                }
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         val errorBody = response.body?.string()?.take(1200).orEmpty()
@@ -215,7 +248,9 @@ class AiProviderClient(context: Context? = null) {
                         val content = extractContent(delta?.opt("content"))
                         if (content.isNotEmpty()) {
                             receivedText = true
-                            listener.onDelta(content)
+                            if (!call.isCanceled() && AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                                listener.onDelta(content)
+                            }
                         }
 
                         val finishReason = choice.opt("finish_reason")
@@ -258,9 +293,11 @@ class AiProviderClient(context: Context? = null) {
                         )
                     }
                 }
-                if (!call.isCanceled()) listener.onComplete()
+                activeCalls.remove(call)
+                if (!call.isCanceled() && AiPrivacy.isCloudTextAllowed(privacyContext)) listener.onComplete()
             } catch (error: Exception) {
-                if (!call.isCanceled()) {
+                if (!call.isCanceled() && AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                    activeCalls.remove(call)
                     val message = when (error) {
                         is java.net.SocketTimeoutException ->
                             "Истекло время ожидания ответа ${provider.displayName}."
@@ -279,6 +316,9 @@ class AiProviderClient(context: Context? = null) {
     }
 
     fun shutdown() {
+        privacyPreferences?.unregisterOnSharedPreferenceChangeListener(privacyListener)
+        activeCalls.keys.toList().forEach { it.cancel() }
+        activeCalls.clear()
         executor.shutdownNow()
         synchronized(this) {
             httpClient?.dispatcher?.cancelAll()
