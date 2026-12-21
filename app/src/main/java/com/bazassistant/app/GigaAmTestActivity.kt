@@ -25,6 +25,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import com.bazassistant.app.ui.BazModelInstallValidation
 
 /**
  * Stage 2 proof-of-concept: one-shot offline transcription with GigaAM-v4 CTC E2E.
@@ -154,14 +155,12 @@ class GigaAmTestActivity : Activity() {
                     throw IllegalArgumentException("Выбери именно tokens.txt")
                 }
 
-                copyUriToFile(uri, target)
-                if (requestCode == PICK_MODEL && target.length() < 100_000_000L) {
-                    target.delete()
-                    throw IllegalArgumentException("Модель слишком маленькая. Проверь, что выбран model.int8.onnx (~242 МБ).")
-                }
-                if (requestCode == PICK_TOKENS && target.length() < 100L) {
-                    target.delete()
-                    throw IllegalArgumentException("Файл tokens.txt пустой или неполный.")
+                copyUriToFile(uri, target) { candidate ->
+                    when (requestCode) {
+                        PICK_MODEL -> BazModelInstallValidation.isModelReady(candidate)
+                        PICK_TOKENS -> BazModelInstallValidation.isTokensReady(candidate)
+                        else -> false
+                    }
                 }
 
                 releaseRecognizer()
@@ -188,7 +187,7 @@ class GigaAmTestActivity : Activity() {
         return null
     }
 
-    private fun copyUriToFile(uri: Uri, target: File) {
+    private fun copyUriToFile(uri: Uri, target: File, validate: (File) -> Boolean) {
         target.parentFile?.mkdirs()
         val temporary = File(target.parentFile, target.name + ".part")
         try {
@@ -197,6 +196,16 @@ class GigaAmTestActivity : Activity() {
             input.use { source ->
                 FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) }
             }
+            if (!validate(temporary)) {
+                throw IllegalArgumentException(
+                    if (target.name == BazModelInstallValidation.MODEL_NAME) {
+                        "Размер model.int8.onnx должен быть от 100 МБ до 2 ГБ."
+                    } else {
+                        "Размер tokens.txt должен быть от 100 байт до 20 МБ."
+                    }
+                )
+            }
+            // Do not discard a previously working file until the new candidate is valid.
             if (target.exists() && !target.delete()) {
                 throw IllegalStateException("Не удалось заменить старый файл ${target.name}")
             }
@@ -211,8 +220,8 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun refreshFilesStatus() {
-        val modelReady = modelFile.isFile && modelFile.length() >= 100_000_000L
-        val tokensReady = tokensFile.isFile && tokensFile.length() >= 100L
+        val modelReady = BazModelInstallValidation.isModelReady(modelFile)
+        val tokensReady = BazModelInstallValidation.isTokensReady(tokensFile)
         filesText.text = buildString {
             append("Модель: ")
             append(if (modelReady) "готова (${modelFile.length() / 1_000_000} МБ)" else "не выбрана")
