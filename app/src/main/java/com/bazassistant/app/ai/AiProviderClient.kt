@@ -368,7 +368,14 @@ class AiProviderClient(context: Context? = null) {
             .put("input", conversationInput)
             .put("system_instruction", prompt)
             .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
-            .put("generation_config", JSONObject().put("max_output_tokens", maxTokens.coerceIn(128, 4096)))
+            .put(
+                "generation_config",
+                JSONObject()
+                    // Gemini 3.x defaults to medium thinking. Low thinking reduces
+                    // latency and leaves more of the hard output-token budget for the answer.
+                    .put("thinking_level", "low")
+                    .put("max_output_tokens", maxTokens.coerceIn(512, 4096))
+            )
             .put("stream", true)
             .put("store", true)
 
