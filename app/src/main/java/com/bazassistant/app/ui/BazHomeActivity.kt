@@ -122,6 +122,19 @@ class BazHomeActivity : ComponentActivity() {
                 }
             }
 
+            DisposableEffect(this@BazHomeActivity) {
+                val privacyPrefs = getSharedPreferences(AiPrivacy.PREFS, MODE_PRIVATE)
+                val consentListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == AiPrivacy.KEY_ALLOW_CLOUD_TEXT) {
+                        cloudAllowed = AiPrivacy.isCloudTextAllowed(this@BazHomeActivity)
+                    }
+                }
+                privacyPrefs.registerOnSharedPreferenceChangeListener(consentListener)
+                onDispose {
+                    privacyPrefs.unregisterOnSharedPreferenceChangeListener(consentListener)
+                }
+            }
+
             val pipelineState by controller.uiState.collectAsState()
             LaunchedEffect(pipelineState) {
                 status = when (val state = pipelineState) {
