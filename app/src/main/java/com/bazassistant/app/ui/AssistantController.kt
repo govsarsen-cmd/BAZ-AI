@@ -297,6 +297,9 @@ class AssistantController(
 
         try {
             if (!listening || closed || requestId != requestGeneration.get()) return
+            if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Нет разрешения на запись аудио.")
+            }
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
