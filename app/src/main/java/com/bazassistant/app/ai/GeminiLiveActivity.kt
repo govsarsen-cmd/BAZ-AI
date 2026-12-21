@@ -369,6 +369,13 @@ class GeminiLiveActivity : ComponentActivity() {
                 // binary frame. Decode the UTF-8 JSON envelope and route it through
                 // the same parser as text frames; never treat an unknown binary
                 // payload as raw PCM because it has no audio MIME/rate metadata.
+                if (bytes.size > GeminiLiveFrameDecoder.MAX_FRAME_BYTES) {
+                    disconnectLive(
+                        "Gemini Live прислал слишком большой кадр (${bytes.size} байт). Сессия остановлена.",
+                        sessionId
+                    )
+                    return
+                }
                 val decodedFrame = GeminiLiveFrameDecoder.decodeBinaryJsonFrame(bytes.toByteArray())
                 if (decodedFrame == null) {
                     disconnectLive(
