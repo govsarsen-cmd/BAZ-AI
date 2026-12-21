@@ -32,7 +32,8 @@ class ExternalMediaController(private val context: Context) {
             ?: return MediaCommandResult.Unavailable("Плеер не сообщил состояние воспроизведения.")
         val actions = state.actions
 
-        return when (command) {
+        return try {
+            when (command) {
             is ParameterCommand.SeekRelative -> {
                 if (actions and PlaybackState.ACTION_SEEK_TO == 0L) {
                     return MediaCommandResult.Unavailable("Этот плеер не поддерживает перемотку.")
@@ -66,6 +67,11 @@ class ExternalMediaController(private val context: Context) {
             }
             is ParameterCommand.TtsRateSet ->
                 MediaCommandResult.Unavailable("Скорость речи БАЗ обрабатывается отдельно.")
+            }
+        } catch (_: SecurityException) {
+            MediaCommandResult.Unavailable("Доступ к медиаплееру изменился. Проверь разрешение на доступ к уведомлениям.")
+        } catch (_: Exception) {
+            MediaCommandResult.Unavailable("Не удалось выполнить команду медиаплеера.")
         }
     }
 
@@ -78,9 +84,9 @@ class ExternalMediaController(private val context: Context) {
     private fun activeController(): MediaController? = runCatching {
         val manager = context.getSystemService(MediaSessionManager::class.java)
         val component = ComponentName(context, BazNotificationListenerService::class.java)
-        manager.getActiveSessions(component)
-            .firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-            ?: manager.getActiveSessions(component).firstOrNull()
+        val controllers = manager.getActiveSessions(component)
+        controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: controllers.firstOrNull()
     }.getOrNull()
 
     private fun hasNotificationAccess(): Boolean = runCatching {
