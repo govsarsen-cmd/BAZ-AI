@@ -325,7 +325,7 @@ class AiProviderClient(context: Context? = null) {
         require(credentials.apiKey.isNotBlank()) { "Для Gemini нужен API-ключ." }
 
         val conversationInput = buildString {
-            history.takeLast(12).forEach { item ->
+            history.forEach { item ->
                 val roleLabel = when (item.role) {
                     "user" -> "Пользователь"
                     "assistant" -> "BAZ"
