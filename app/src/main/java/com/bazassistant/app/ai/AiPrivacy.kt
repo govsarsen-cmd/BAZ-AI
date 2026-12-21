@@ -12,6 +12,8 @@ object AiPrivacy {
         Regex("(?i)\\bgsk_[A-Za-z0-9_-]{20,}\\b"),
         // Google AI Studio keys and common provider / source-control tokens.
         Regex("(?i)\\bAIza[0-9A-Za-z_-]{20,}\\b"),
+        // Newer Google AI Studio auth keys use the AQ. prefix.
+        Regex("(?i)\\bAQ\\.[A-Za-z0-9_-]{20,}\\b"),
         Regex("(?i)\\bsk-[A-Za-z0-9_-]{16,}\\b"),
         Regex("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
         Regex("(?i)\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"),
