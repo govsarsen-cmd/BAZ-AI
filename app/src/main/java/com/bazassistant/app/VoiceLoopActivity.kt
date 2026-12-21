@@ -413,7 +413,7 @@ class VoiceLoopActivity : Activity() {
             input = input,
             target = target,
             maxBytes = BazModelInstallValidation.VAD_MAX_BYTES,
-            validationError = "Размер Silero VAD не соответствует допустимому диапазону 50 КБ–2 МБ.",
+            validationError = "Размер Silero VAD не соответствует допустимому диапазону 50 КБ–5 МБ.",
             validate = validate
         )
     }
