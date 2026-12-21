@@ -5,7 +5,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /**
  * URL construction for the streaming Gemini Interactions REST API.
- * The alt=sse query parameter selects Server-Sent Events on the REST endpoint.
+ * The request body sets stream=true; the REST endpoint returns Server-Sent Events.
  */
 internal object GeminiInteractionsProtocol {
     private const val HTTPS_ENDPOINT =
