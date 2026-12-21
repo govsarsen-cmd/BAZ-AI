@@ -155,14 +155,24 @@ class AssistantController(
         }
         worker.execute {
             try {
+                if (closed) return@execute
                 if (BazModelInstallValidation.isModelReady(modelFile) &&
                     BazModelInstallValidation.isTokensReady(tokensFile) &&
                     BazModelInstallValidation.isVadReady(vadFile)) {
-                    recognizer = createRecognizer()
+                    val loaded = createRecognizer()
+                    if (closed) {
+                        loaded.release()
+                        return@execute
+                    }
+                    recognizer = loaded
                     transition(AssistantUiEvent.ModelReady)
-                } else transition(AssistantUiEvent.ModelMissing)
+                } else if (!closed) {
+                    transition(AssistantUiEvent.ModelMissing)
+                }
             } catch (error: Exception) {
-                transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, error.message ?: "Не удалось загрузить модель"))
+                if (!closed) {
+                    transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, error.message ?: "Не удалось загрузить модель"))
+                }
             }
         }
     }
@@ -175,17 +185,26 @@ class AssistantController(
         mutableUiState.value = AssistantUiState.LoadingModel
         worker.execute {
             try {
+                if (closed) return@execute
                 if (!BazModelInstallValidation.isModelReady(modelFile) ||
                     !BazModelInstallValidation.isTokensReady(tokensFile) ||
                     !BazModelInstallValidation.isVadReady(vadFile)) {
-                    transition(AssistantUiEvent.ModelMissing)
+                    if (!closed) transition(AssistantUiEvent.ModelMissing)
                     return@execute
                 }
-                try { recognizer?.release() } catch (_: Exception) { }
-                recognizer = createRecognizer()
+                val replacement = createRecognizer()
+                if (closed) {
+                    replacement.release()
+                    return@execute
+                }
+                val previous = recognizer
+                recognizer = replacement
+                try { previous?.release() } catch (_: Exception) { }
                 transition(AssistantUiEvent.ModelReady)
             } catch (error: Exception) {
-                transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, error.message ?: "Не удалось загрузить модель"))
+                if (!closed) {
+                    transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, error.message ?: "Не удалось загрузить модель"))
+                }
             }
         }
     }
