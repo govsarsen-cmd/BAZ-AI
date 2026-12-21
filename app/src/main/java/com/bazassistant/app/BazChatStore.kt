@@ -8,7 +8,8 @@ import java.util.UUID
 data class BazChatMessage(
     val role: String,
     val content: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val searchSuggestionsHtml: String? = null
 )
 
 data class BazChatConversation(
@@ -37,7 +38,9 @@ object BazChatStore {
                     BazChatMessage(
                         role = message.optString("role", "assistant"),
                         content = message.optString("content", ""),
-                        timestamp = message.optLong("timestamp", System.currentTimeMillis())
+                        timestamp = message.optLong("timestamp", System.currentTimeMillis()),
+                        searchSuggestionsHtml = message.optString("searchSuggestionsHtml")
+                            .takeIf { it.isNotBlank() }
                     )
                 }
                 BazChatConversation(
@@ -62,6 +65,7 @@ object BazChatStore {
                         .put("role", message.role)
                         .put("content", message.content)
                         .put("timestamp", message.timestamp)
+                        .put("searchSuggestionsHtml", message.searchSuggestionsHtml.orEmpty())
                 )
             }
             array.put(
