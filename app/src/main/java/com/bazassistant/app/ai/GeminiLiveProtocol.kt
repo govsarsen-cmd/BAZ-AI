@@ -13,15 +13,18 @@ internal object GeminiLiveProtocol {
     const val INPUT_CHUNK_SAMPLES = 320
     const val INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 
-    private const val WEBSOCKET_ENDPOINT =
-        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    // OkHttp HttpUrl accepts HTTP(S), not WS(S). Build/encode the URL as HTTPS,
+    // then switch only the scheme for the WebSocket request.
+    private const val HTTPS_ENDPOINT =
+        "https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
     fun websocketUrl(apiKey: String): String {
         require(apiKey.isNotBlank()) { "Для Gemini Live нужен API-ключ." }
-        return WEBSOCKET_ENDPOINT.toHttpUrl()
+        val httpsUrl = HTTPS_ENDPOINT.toHttpUrl()
             .newBuilder()
             .addQueryParameter("key", apiKey)
             .build()
             .toString()
+        return httpsUrl.replaceFirst("https://", "wss://")
     }
 }
