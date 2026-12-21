@@ -175,12 +175,25 @@ class AiProviderClient(context: Context? = null) {
         }
         messages.put(JSONObject().put("role", "user").put("content", userMessage))
 
+        val tokenLimitField = if (provider == AiProvider.CLOUDFLARE) {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }
         val payload = JSONObject()
             .put("model", model)
             .put("stream", true)
             .put("temperature", 0.65)
-            .put("max_tokens", maxTokens.coerceIn(128, 4096))
+            .put(tokenLimitField, maxTokens.coerceIn(128, 4096))
             .put("messages", messages)
+
+        if (provider == AiProvider.CLOUDFLARE &&
+            model == "@cf/google/gemma-4-26b-a4b-it"
+        ) {
+            // Cloudflare's Gemma 4 emits a separate reasoning stream by default.
+            // Disable it for this chat UI, which displays only assistant text deltas.
+            payload.put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+        }
 
         val endpoint = when (provider) {
             AiProvider.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
