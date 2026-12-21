@@ -296,7 +296,7 @@ class AssistantController(
         val captureStart = SystemClock.elapsedRealtime()
 
         try {
-            if (!listening || closed || requestId != requestGeneration.get().get()) return
+            if (!listening || closed || requestId != requestGeneration.get()) return
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
@@ -580,7 +580,7 @@ class AssistantController(
                     }
                 }
             )
-            if (requestId == requestGeneration.get().get() && !closed) activeAiCall = request else request.cancel()
+            if (requestId == requestGeneration.get() && !closed) activeAiCall = request else request.cancel()
         } catch (error: Exception) {
             if (requestId == requestGeneration.get() && !closed) {
                 activeAiCall = null
