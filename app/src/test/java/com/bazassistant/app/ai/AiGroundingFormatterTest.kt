@@ -77,6 +77,25 @@ class AiGroundingFormatterTest {
     }
 
     @Test
+    fun appendsGoogleSearchSourcesAsPlainTextForVoiceSurfaces() {
+        val result = AiGroundingFormatter.appendToAnswerPlainText(
+            "Краткий ответ.",
+            listOf(
+                AiGroundingSource("Официальный источник", "https://example.com/page"),
+                AiGroundingSource("Unsafe", "javascript:alert(1)")
+            ),
+            listOf("актуальная информация Android")
+        )
+
+        assertTrue(result.startsWith("Краткий ответ."))
+        assertTrue(result.contains("Источники:"))
+        assertTrue(result.contains("• Официальный источник — https://example.com/page"))
+        assertTrue(result.contains("https://www.google.com/search?q="))
+        assertFalse(result.contains("javascript:"))
+        assertFalse(result.contains("**Источники:**"))
+    }
+
+    @Test
     fun returnsPlainAnswerWhenNoGroundingMetadataExists() {
         assertEquals(
             "Обычный ответ",

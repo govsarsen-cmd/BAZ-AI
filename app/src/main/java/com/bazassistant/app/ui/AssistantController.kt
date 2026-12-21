@@ -14,6 +14,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.bazassistant.app.ai.AiChatMessage
+import com.bazassistant.app.ai.AiGroundingFormatter
+import com.bazassistant.app.ai.AiGroundingSource
 import com.bazassistant.app.ai.AiCredentialStore
 import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProvider
@@ -597,6 +599,8 @@ class AssistantController(
         val answer = StringBuilder()
         val emotionParser = EmotionTagParser()
         val emotionEffects = mutableListOf<String>()
+        var groundingSources: List<AiGroundingSource> = emptyList()
+        var groundingQueries: List<String> = emptyList()
         val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
         if (closed || requestId != requestGeneration.get()) return
         emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.", requestId = requestId)
@@ -622,6 +626,16 @@ class AssistantController(
                         post { if (!closed && requestId == requestGeneration.get()) listener.onAnswer(partial) }
                     }
 
+                    override fun onGrounding(
+                        sources: List<AiGroundingSource>,
+                        searchQueries: List<String>,
+                        searchSuggestionsHtml: String?
+                    ) {
+                        if (closed || requestId != requestGeneration.get()) return
+                        groundingSources = sources
+                        groundingQueries = searchQueries
+                    }
+
                     override fun onComplete() {
                         if (closed || requestId != requestGeneration.get()) return
                         clearActiveAiCall(requestId)
@@ -642,7 +656,17 @@ class AssistantController(
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
                         }
-                        deliverAnswer(fullAnswer, emotionEffects.toList(), requestId)
+                        val displayAnswer = AiGroundingFormatter.appendToAnswerPlainText(
+                            fullAnswer,
+                            groundingSources,
+                            groundingQueries
+                        )
+                        deliverAnswer(
+                            fullAnswer,
+                            emotionEffects.toList(),
+                            requestId,
+                            displayText = displayAnswer
+                        )
                     }
 
                     override fun onError(message: String) {
@@ -664,13 +688,14 @@ class AssistantController(
     private fun deliverAnswer(
         text: String,
         emotionEffects: List<String> = emptyList(),
-        requestId: Long? = null
+        requestId: Long? = null,
+        displayText: String = text
     ) {
         if (closed || (requestId != null && requestId != requestGeneration.get())) return
         post {
             if (closed || (requestId != null && requestId != requestGeneration.get())) return@post
-            mutableAnswer.value = text
-            listener.onAnswer(text)
+            mutableAnswer.value = displayText
+            listener.onAnswer(displayText)
             listener.onState("Готово · ${speechOutput.engineLabel}")
             answerReadyAtElapsed = SystemClock.elapsedRealtime()
             val chunks = SentenceChunker.split(text)

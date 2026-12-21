@@ -157,6 +157,53 @@ object AiGroundingFormatter {
         }.trim()
     }
 
+    /**
+     * Plain-text equivalent for voice-assistant screens that do not render Markdown.
+     * URLs are retained as visible links; callers can enable platform link handling.
+     */
+    fun appendToAnswerPlainText(
+        answer: String,
+        sources: List<AiGroundingSource>,
+        searchQueries: List<String>
+    ): String {
+        val safeSources = sources
+            .filter { isWebUrl(it.url) }
+            .distinctBy { it.url }
+            .take(8)
+        val safeQueries = searchQueries
+            .map { it.replace('\n', ' ').replace('\r', ' ').trim().take(200) }
+            .filter(String::isNotEmpty)
+            .distinct()
+            .take(4)
+
+        if (safeSources.isEmpty() && safeQueries.isEmpty()) return answer.trim()
+
+        return buildString {
+            append(answer.trim())
+            if (safeQueries.isNotEmpty()) {
+                append("\n\nПоисковые запросы Google:")
+                safeQueries.forEach { query ->
+                    val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+                    append("\n• ")
+                    append(query)
+                    append(" — https://www.google.com/search?q=")
+                    append(encoded)
+                }
+            }
+            if (safeSources.isNotEmpty()) {
+                append("\n\nИсточники:")
+                safeSources.forEach { source ->
+                    val title = source.title.ifBlank { source.url }
+                        .replace('\n', ' ').replace('\r', ' ').take(180)
+                    append("\n• ")
+                    append(title)
+                    append(" — ")
+                    append(source.url)
+                }
+            }
+        }.trim()
+    }
+
     private fun isWebUrl(value: String): Boolean = try {
         val uri = URI(value.trim())
         (uri.scheme.equals("https", ignoreCase = true) ||

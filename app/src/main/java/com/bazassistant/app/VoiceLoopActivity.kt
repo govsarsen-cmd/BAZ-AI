@@ -11,6 +11,8 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.method.LinkMovementMethod
+import android.text.util.Linkify
 import android.provider.OpenableColumns
 import android.view.ViewGroup
 import android.widget.Button
@@ -45,6 +47,8 @@ import com.bazassistant.app.ai.AiProviderSettings
 import com.bazassistant.app.ai.OpenRouterQuota
 import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProviderStreamListener
+import com.bazassistant.app.ai.AiGroundingFormatter
+import com.bazassistant.app.ai.AiGroundingSource
 import okhttp3.Call
 import android.view.View
 import kotlin.math.abs
@@ -239,6 +243,9 @@ class VoiceLoopActivity : Activity() {
         root.addView(transcriptText)
         root.addView(makeText("ЛОКАЛЬНОЕ ПОНИМАНИЕ BAZ", 12f, palette.accent, true, 20))
         interpretationText = makeText("Пока команды не выполняются. Здесь будет показано, что именно понял BAZ.", 15f, palette.primary, false, 6)
+        interpretationText.autoLinkMask = Linkify.WEB_URLS
+        interpretationText.linksClickable = true
+        interpretationText.movementMethod = LinkMovementMethod.getInstance()
         root.addView(interpretationText)
         root.addView(makeButton("ОЧИСТИТЬ РЕЗУЛЬТАТ") {
             transcriptText.text = "Здесь появится текст твоей команды."
@@ -853,6 +860,8 @@ class VoiceLoopActivity : Activity() {
         }
 
         val answer = StringBuilder()
+        var groundingSources: List<AiGroundingSource> = emptyList()
+        var groundingQueries: List<String> = emptyList()
         val requestFinished = AtomicBoolean(false)
         val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
@@ -882,11 +891,24 @@ class VoiceLoopActivity : Activity() {
                         }
                     }
 
+                    override fun onGrounding(
+                        sources: List<AiGroundingSource>,
+                        searchQueries: List<String>,
+                        searchSuggestionsHtml: String?
+                    ) {
+                        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+                        groundingSources = sources
+                        groundingQueries = searchQueries
+                    }
+
                     override fun onComplete() {
                         if (!requestFinished.compareAndSet(false, true)) return
                         clearActiveAiCall(requestId)
                         finishProcessing(requestId)
                         val fullAnswer = answer.toString().trim()
+                        val displayAnswer = AiGroundingFormatter.appendToAnswerPlainText(
+                            fullAnswer, groundingSources, groundingQueries
+                        )
                         runOnUiThread {
                             if (requestId != requestGeneration.get()) return@runOnUiThread
                             cancelAiButton.visibility = View.GONE
@@ -901,7 +923,7 @@ class VoiceLoopActivity : Activity() {
                             aiHistory += AiChatMessage("user", userText)
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
-                            interpretationText.text = fullAnswer
+                            interpretationText.text = displayAnswer
                             lastSpeechText = fullAnswer
                             speechOutput.speak(fullAnswer)
                             statusText.text = "Ответ получен через ${provider.displayName} · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
