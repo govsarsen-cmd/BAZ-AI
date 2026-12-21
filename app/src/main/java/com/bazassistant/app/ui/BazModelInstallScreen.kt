@@ -13,7 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
+import android.provider.OpenableColumns
 
 internal object BazModelInstallValidation {
     const val MODEL_NAME = "model.int8.onnx"
@@ -65,6 +65,22 @@ fun BazModelInstallScreen(
             val result = withContext(Dispatchers.IO) {
                 val target = File(context.filesDir, "models/gigaam-v4/$targetName")
                 try {
+                    val displayName = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIndex >= 0) cursor.getString(nameIndex) else null
+                        } else null
+                    }.orEmpty()
+                    val expectedExtension = if (targetName == BazModelInstallValidation.TOKENS_NAME) ".txt" else ".onnx"
+                    if (displayName.isNotBlank() && !displayName.endsWith(expectedExtension, ignoreCase = true)) {
+                        throw IllegalArgumentException("Для $targetName нужен файл с расширением $expectedExtension.")
+                    }
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
                     BazModelFileInstaller.install(
