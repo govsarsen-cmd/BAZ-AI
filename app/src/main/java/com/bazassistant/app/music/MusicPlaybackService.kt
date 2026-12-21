@@ -59,10 +59,10 @@ class MusicPlaybackService : Service() {
                     })
                     index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
                 } else {
+                    queue.clear()
+                    index = 0
                     intent.getStringExtra(EXTRA_URI)?.let { value ->
-                        queue.clear()
                         Uri.parse(value).takeIf { it.scheme == "content" || it.scheme == "file" }?.let(queue::add)
-                        index = 0
                     }
                 }
                 playCurrent()
@@ -146,6 +146,7 @@ class MusicPlaybackService : Service() {
         } catch (error: Exception) {
             Log.e(TAG, "Unable to play local audio", error)
             releasePlayer()
+            publishState(PlaybackState.STATE_ERROR)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -159,7 +160,16 @@ class MusicPlaybackService : Service() {
             return
         }
         if (playerPrepared) {
-            runCatching { current.start() }
+            try {
+                current.start()
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to resume local audio", error)
+                releasePlayer()
+                publishState(PlaybackState.STATE_ERROR)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
             publishState(PlaybackState.STATE_PLAYING)
             updateNotification(true)
         }
@@ -167,20 +177,38 @@ class MusicPlaybackService : Service() {
     }
 
     private fun pause() {
+        val current = player ?: return
         playWhenPrepared = false
-        if (playerPrepared) runCatching { player?.pause() }
+        if (playerPrepared) {
+            try {
+                current.pause()
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to pause local audio", error)
+                releasePlayer()
+                publishState(PlaybackState.STATE_ERROR)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
+        }
         publishState(PlaybackState.STATE_PAUSED)
         updateNotification(false)
     }
 
     private fun next() {
-        if (queue.isEmpty()) return
+        if (queue.isEmpty()) {
+            stopPlayback()
+            return
+        }
         index = (index + 1) % queue.size
         playCurrent()
     }
 
     private fun previous() {
-        if (queue.isEmpty()) return
+        if (queue.isEmpty()) {
+            stopPlayback()
+            return
+        }
         index = if (index <= 0) queue.lastIndex else index - 1
         playCurrent()
     }
