@@ -26,6 +26,7 @@ class MusicPlaybackService : Service() {
     private var session: MediaSession? = null
     private val queue = mutableListOf<Uri>()
     private var index = 0
+    private var playbackGeneration = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -49,12 +50,16 @@ class MusicPlaybackService : Service() {
                 val raw = intent.getStringArrayListExtra(EXTRA_QUEUE).orEmpty()
                 if (raw.isNotEmpty()) {
                     queue.clear()
-                    queue.addAll(raw.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() })
+                    queue.addAll(raw.asSequence().take(MAX_QUEUE_SIZE).mapNotNull { value ->
+                        runCatching {
+                            Uri.parse(value).takeIf { it.scheme == "content" || it.scheme == "file" }
+                        }.getOrNull()
+                    })
                     index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
                 } else {
                     intent.getStringExtra(EXTRA_URI)?.let { value ->
                         queue.clear()
-                        queue.add(Uri.parse(value))
+                        Uri.parse(value).takeIf { it.scheme == "content" || it.scheme == "file" }?.let(queue::add)
                         index = 0
                     }
                 }
@@ -70,35 +75,58 @@ class MusicPlaybackService : Service() {
     }
 
     private fun playCurrent() {
-        val uri = queue.getOrNull(index) ?: return
+        val uri = queue.getOrNull(index)
+        if (uri == null) {
+            releasePlayer()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
         releasePlayer()
+        val generation = playbackGeneration
         try {
             startForeground(NOTIFICATION_ID, notification("Загрузка трека", false))
-            player = MediaPlayer().apply {
+            val createdPlayer = MediaPlayer()
+            player = createdPlayer
+            createdPlayer.apply {
                 setAudioAttributes(AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build())
                 setDataSource(this@MusicPlaybackService, uri)
-                setOnPreparedListener {
-                    it.start()
+                setOnPreparedListener { prepared ->
+                    if (generation != playbackGeneration || player !== prepared) {
+                        runCatching { prepared.release() }
+                        return@setOnPreparedListener
+                    }
+                    prepared.start()
                     session?.setMetadata(android.media.MediaMetadata.Builder()
                         .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, uri.lastPathSegment ?: "Локальный трек")
                         .build())
                     publishState(PlaybackState.STATE_PLAYING)
                     updateNotification(true)
                 }
-                setOnCompletionListener { next() }
-                setOnErrorListener { _, what, extra ->
-                    Log.w(TAG, "MediaPlayer error: $what/$extra")
-                    publishState(PlaybackState.STATE_ERROR)
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    true
+                setOnCompletionListener { completed ->
+                    if (generation == playbackGeneration && player === completed) next()
+                }
+                setOnErrorListener { failed, what, extra ->
+                    if (generation != playbackGeneration || player !== failed) {
+                        true
+                    } else {
+                        Log.w(TAG, "MediaPlayer error: $what/$extra")
+                        releasePlayer()
+                        publishState(PlaybackState.STATE_ERROR)
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        true
+                    }
                 }
                 prepareAsync()
             }
         } catch (error: Exception) {
             Log.e(TAG, "Unable to play local audio", error)
+            releasePlayer()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -190,9 +218,11 @@ class MusicPlaybackService : Service() {
     }
 
     private fun releasePlayer() {
-        runCatching { player?.stop() }
-        runCatching { player?.release() }
+        playbackGeneration += 1
+        val current = player
         player = null
+        runCatching { current?.stop() }
+        runCatching { current?.release() }
     }
 
     override fun onDestroy() {
@@ -217,6 +247,7 @@ class MusicPlaybackService : Service() {
         const val EXTRA_INDEX = "music_index"
         private const val CHANNEL_ID = "baz_music_playback"
         private const val NOTIFICATION_ID = 7301
+        private const val MAX_QUEUE_SIZE = 300
         private const val TAG = "BAZMusic"
     }
 }
