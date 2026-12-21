@@ -67,6 +67,17 @@ class AiProviderClient(context: Context? = null) {
         systemPrompt: String? = null
     ): Call {
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
+        require(!AiPrivacy.looksSensitive(userMessage)) {
+            "Запрос содержит возможные личные или секретные данные; отправка заблокирована."
+        }
+        val resolvedSystemPrompt = systemPrompt ?: (
+            appContext?.let { AiPersonaSettings.systemPrompt(it) }
+                ?: AiPersonaSettings.defaultSystemPrompt()
+        )
+        require(!AiPrivacy.looksSensitive(resolvedSystemPrompt)) {
+            "Настройки персонажа содержат возможные личные или секретные данные; очисти их."
+        }
+        val safeHistory = AiPrivacy.safeHistory(history)
         if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
             throw IllegalArgumentException("Для Cloudflare нужен Account ID.")
         }
@@ -75,15 +86,9 @@ class AiProviderClient(context: Context? = null) {
         messages.put(
             JSONObject()
                 .put("role", "system")
-                .put(
-                    "content",
-                    systemPrompt ?: (
-                        appContext?.let { AiPersonaSettings.systemPrompt(it) }
-                            ?: AiPersonaSettings.defaultSystemPrompt()
-                    )
-                )
+                .put("content", resolvedSystemPrompt)
         )
-        history.takeLast(12).forEach { item ->
+        safeHistory.forEach { item ->
             if (item.role == "user" || item.role == "assistant") {
                 messages.put(JSONObject().put("role", item.role).put("content", item.content))
             }
