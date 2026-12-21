@@ -806,7 +806,7 @@ class MainActivity : Activity() {
                 conversation.title = if (sensitiveQuery) {
                     "Локальный запрос"
                 } else {
-                    query.replace("\\n", " ").take(36).ifBlank { "Новый диалог" }
+                    query.replace("\n", " ").take(36).ifBlank { "Новый диалог" }
                 }
             }
             conversation.updatedAt = System.currentTimeMillis()
