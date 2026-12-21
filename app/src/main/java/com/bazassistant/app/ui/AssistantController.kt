@@ -102,9 +102,35 @@ class AssistantController(
     @Volatile private var closed = false
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var activeAiCall: Call? = null
+    private val aiCallLock = Any()
     private var recognizer: OfflineRecognizer? = null
 
     val isListening: Boolean get() = listening
+
+    private fun cancelActiveAiCall() {
+        val call = synchronized(aiCallLock) {
+            activeAiCall.also { activeAiCall = null }
+        }
+        call?.cancel()
+    }
+
+    private fun assignActiveAiCall(requestId: Long, call: Call) {
+        val stale = synchronized(aiCallLock) {
+            if (closed || requestId != requestGeneration.get()) {
+                true
+            } else {
+                activeAiCall = call
+                false
+            }
+        }
+        if (stale) call.cancel()
+    }
+
+    private fun clearActiveAiCall(requestId: Long) {
+        synchronized(aiCallLock) {
+            if (requestId == requestGeneration.get()) activeAiCall = null
+        }
+    }
 
     init {
         speechOutput.onSpeakingChanged = { speaking ->
@@ -198,8 +224,7 @@ class AssistantController(
         }
 
         val requestId = requestGeneration.incrementAndGet()
-        activeAiCall?.cancel()
-        activeAiCall = null
+        cancelActiveAiCall()
         try {
             val current = audioRecord
             if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
@@ -208,7 +233,7 @@ class AssistantController(
         speechOutput.stop()
         listening = true
         mutableUiState.value = AssistantUiState.Listening(0f)
-        emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true)
+        emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true, requestId)
         post {
             if (!closed && requestId == requestGeneration.get()) listener.onTranscript("Ожидаю речь…")
         }
@@ -232,7 +257,7 @@ class AssistantController(
             // The capture thread owns release and handles a concurrent stop.
         }
         transition(AssistantUiEvent.SpeechEnded)
-        emitState("Останавливаю прослушивание…")
+        emitState("Останавливаю прослушивание…", requestId = requestGeneration.get())
     }
 
     fun setSpeechRate(rate: Float) {
@@ -258,8 +283,7 @@ class AssistantController(
         val phrase = text.trim()
         if (phrase.isBlank() || closed) return
         val requestId = requestGeneration.incrementAndGet()
-        activeAiCall?.cancel()
-        activeAiCall = null
+        cancelActiveAiCall()
         listening = false
         try {
             val current = audioRecord
@@ -283,8 +307,7 @@ class AssistantController(
 
     fun cancelRequest() {
         requestGeneration.incrementAndGet()
-        activeAiCall?.cancel()
-        activeAiCall = null
+        cancelActiveAiCall()
         clearSpeechSequence()
         speechOutput.stop()
         listening = false
@@ -515,8 +538,7 @@ class AssistantController(
         if (closed || requestId != requestGeneration.get()) return
         transition(AssistantUiEvent.CloudStarted)
         // The generation starts with the user's input and covers microphone, ASR and cloud callbacks.
-        activeAiCall?.cancel()
-        activeAiCall = null
+        cancelActiveAiCall()
 
         val sensitiveContext = AiPrivacy.looksSensitive(userText) ||
             synchronized(historyLock) { aiHistory.any { AiPrivacy.looksSensitive(it.content) } }
@@ -548,6 +570,7 @@ class AssistantController(
         val emotionParser = EmotionTagParser()
         val emotionEffects = mutableListOf<String>()
         val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
+        if (closed || requestId != requestGeneration.get()) return
         emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.", requestId = requestId)
         try {
             val request = aiClient.stream(
@@ -566,13 +589,14 @@ class AssistantController(
                             }
                         }
                         val partial = answer.toString()
-                        mutableAnswer.value = partial
+                        if (closed || requestId != requestGeneration.get()) return
+            mutableAnswer.value = partial
                         post { if (!closed && requestId == requestGeneration.get()) listener.onAnswer(partial) }
                     }
 
                     override fun onComplete() {
                         if (closed || requestId != requestGeneration.get()) return
-                        activeAiCall = null
+                        clearActiveAiCall(requestId)
                         emotionParser.finish().forEach { event ->
                             when (event) {
                                 is EmotionTagParser.Event.Text -> answer.append(event.value)
@@ -585,6 +609,7 @@ class AssistantController(
                             return
                         }
                         synchronized(historyLock) {
+                            if (closed || requestId != requestGeneration.get()) return
                             aiHistory += AiChatMessage("user", userText)
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
@@ -594,15 +619,15 @@ class AssistantController(
 
                     override fun onError(message: String) {
                         if (closed || requestId != requestGeneration.get()) return
-                        activeAiCall = null
+                        clearActiveAiCall(requestId)
                         deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message", requestId = requestId)
                     }
                 }
             )
-            if (requestId == requestGeneration.get() && !closed) activeAiCall = request else request.cancel()
+            assignActiveAiCall(requestId, request)
         } catch (error: Exception) {
             if (requestId == requestGeneration.get() && !closed) {
-                activeAiCall = null
+                clearActiveAiCall(requestId)
                 deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.", requestId = requestId)
             }
         }
@@ -686,8 +711,7 @@ class AssistantController(
     fun clearConversation() {
         requestGeneration.incrementAndGet()
         synchronized(historyLock) { aiHistory.clear() }
-        activeAiCall?.cancel()
-        activeAiCall = null
+        cancelActiveAiCall()
         listening = false
         try {
             val current = audioRecord
@@ -744,8 +768,7 @@ class AssistantController(
             val current = audioRecord
             if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
         } catch (_: Exception) { }
-        activeAiCall?.cancel()
-        activeAiCall = null
+        cancelActiveAiCall()
         clearSpeechSequence()
         speechOutput.onSpeakingChanged = null
         speechOutput.shutdown()
