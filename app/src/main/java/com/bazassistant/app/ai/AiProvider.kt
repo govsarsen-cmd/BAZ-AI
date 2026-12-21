@@ -25,7 +25,7 @@ enum class AiProvider(
         id = "cloudflare",
         displayName = "Cloudflare Workers AI",
         defaultModel = "@cf/zai-org/glm-4.7-flash",
-        models = listOf("@cf/zai-org/glm-4.7-flash", "@cf/moonshotai/kimi-k2.6"),
+        models = listOf("@cf/zai-org/glm-4.7-flash", "@cf/google/gemma-4-26b-a4b-it"),
         requiresAccountId = true
     ),
     OPENROUTER(
