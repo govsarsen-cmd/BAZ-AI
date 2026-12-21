@@ -82,10 +82,56 @@ class MainActivity : Activity() {
     private var activeChatId: String? = null
     private var selectedTab = TAB_HOME
     private var activeCall: Call? = null
+    private val streamingStateLock = Any()
     private var activeStreamConversationId: String? = null
-    private val streamingAnswer = StringBuffer()
+    private val streamingAnswer = StringBuilder()
     private var streamingBubble: TextView? = null
     private var chatInput: EditText? = null
+
+    private fun beginStreaming(conversationId: String) {
+        synchronized(streamingStateLock) {
+            activeStreamConversationId = conversationId
+            streamingAnswer.setLength(0)
+        }
+    }
+
+    private fun streamingAnswerSnapshot(conversationId: String): String? =
+        synchronized(streamingStateLock) {
+            if (activeStreamConversationId == conversationId) streamingAnswer.toString() else null
+        }
+
+    private fun publishStreamingAnswer(conversationId: String, answer: String): Boolean =
+        synchronized(streamingStateLock) {
+            if (activeStreamConversationId != conversationId) {
+                false
+            } else {
+                streamingAnswer.setLength(0)
+                streamingAnswer.append(answer)
+                true
+            }
+        }
+
+    private fun isStreamingConversation(conversationId: String): Boolean =
+        synchronized(streamingStateLock) { activeStreamConversationId == conversationId }
+
+    private fun finishStreaming(conversationId: String): Boolean =
+        synchronized(streamingStateLock) {
+            if (activeStreamConversationId != conversationId) {
+                false
+            } else {
+                activeStreamConversationId = null
+                streamingAnswer.setLength(0)
+                true
+            }
+        }
+
+    private fun cancelCurrentStreaming(): String? =
+        synchronized(streamingStateLock) {
+            val conversationId = activeStreamConversationId
+            activeStreamConversationId = null
+            streamingAnswer.setLength(0)
+            conversationId
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -514,10 +560,11 @@ class MainActivity : Activity() {
             }
         }
 
-        if (activeStreamConversationId == conversation.id) {
+        val liveAnswer = streamingAnswerSnapshot(conversation.id)
+        if (liveAnswer != null) {
             val loading = messageBubbleContainer(false)
             loading.addView(label(
-                if (streamingAnswer.isEmpty()) "BAZ думает…" else streamingAnswer.toString(),
+                if (liveAnswer.isEmpty()) "BAZ думает…" else liveAnswer,
                 14f, palette.primary, false
             ).also {
                 streamingBubble = it
@@ -588,9 +635,8 @@ class MainActivity : Activity() {
             root.addView(textAction("Отменить запрос", palette.muted) {
                 activeCall?.cancel()
                 activeCall = null
-                val id = activeStreamConversationId
-                activeStreamConversationId = null
-                streamingAnswer.setLength(0)
+                val id = cancelCurrentStreaming()
+                streamingBubble = null
                 if (id != null) {
                     val current = findConversation(id)
                     current?.messages?.add(BazChatMessage("assistant", "Запрос отменён."))
@@ -805,8 +851,7 @@ class MainActivity : Activity() {
             return
         }
 
-        activeStreamConversationId = conversation.id
-        streamingAnswer.setLength(0)
+        beginStreaming(conversation.id)
         showConversation(conversation)
         val history = conversation.messages.dropLast(1).takeLast(12)
             .filter { (it.role == "user" || it.role == "assistant") && !AiPrivacy.looksSensitive(it.content) }
@@ -815,6 +860,7 @@ class MainActivity : Activity() {
         var groundingSources: List<AiGroundingSource> = emptyList()
         var groundingQueries: List<String> = emptyList()
         var groundingSuggestionsHtml: String? = null
+        val requestAnswer = StringBuilder()
         activeCall = try {
             aiProviderClient.stream(
                 provider = selection.provider,
@@ -824,11 +870,12 @@ class MainActivity : Activity() {
                 userMessage = query,
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
-                        streamingAnswer.append(text)
+                        requestAnswer.append(text)
+                        val snapshot = requestAnswer.toString()
+                        if (!publishStreamingAnswer(conversation.id, snapshot)) return
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed &&
-                                activeStreamConversationId == conversation.id) {
-                                streamingBubble?.text = markdown(streamingAnswer.toString())
+                            if (!isFinishing && !isDestroyed && isStreamingConversation(conversation.id)) {
+                                streamingBubble?.text = markdown(snapshot)
                             }
                         }
                     }
@@ -845,13 +892,12 @@ class MainActivity : Activity() {
 
                     override fun onComplete() {
                         val answer = AiGroundingFormatter.appendToAnswer(
-                            streamingAnswer.toString(), groundingSources, groundingQueries
+                            requestAnswer.toString(), groundingSources, groundingQueries
                         )
                         runOnUiThread {
+                            if (!finishStreaming(conversation.id)) return@runOnUiThread
                             activeCall = null
-                            activeStreamConversationId = null
                             streamingBubble = null
-                            streamingAnswer.setLength(0)
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val current = findConversation(conversation.id) ?: return@runOnUiThread
                             current.messages.add(
@@ -870,10 +916,9 @@ class MainActivity : Activity() {
 
                     override fun onError(message: String) {
                         runOnUiThread {
+                            if (!finishStreaming(conversation.id)) return@runOnUiThread
                             activeCall = null
-                            activeStreamConversationId = null
                             streamingBubble = null
-                            streamingAnswer.setLength(0)
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val current = findConversation(conversation.id) ?: return@runOnUiThread
                             current.messages.add(BazChatMessage("assistant", message))
@@ -888,7 +933,7 @@ class MainActivity : Activity() {
                 systemPrompt = CHAT_SYSTEM_PROMPT
             )
         } catch (error: Exception) {
-            activeStreamConversationId = null
+            finishStreaming(conversation.id)
             addAssistantMessage(
                 conversation,
                 error.message ?: "Не удалось запустить запрос. Проверь интернет, настройки провайдера и ключ."
