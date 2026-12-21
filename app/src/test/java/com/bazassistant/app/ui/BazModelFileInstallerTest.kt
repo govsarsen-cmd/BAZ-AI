@@ -84,6 +84,43 @@ class BazModelFileInstallerTest {
     }
 
     @Test
+    fun continuesWhenInputStreamBulkReadMakesNoProgress() {
+        val directory = Files.createTempDirectory("baz-model-zero-read").toFile()
+        try {
+            val payload = "valid-model-data".toByteArray()
+            val delegate = ByteArrayInputStream(payload)
+            val input = object : java.io.InputStream() {
+                private var firstBulkRead = true
+
+                override fun read(): Int = delegate.read()
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (firstBulkRead) {
+                        firstBulkRead = false
+                        return 0
+                    }
+                    return delegate.read(buffer, offset, length)
+                }
+            }
+            val target = File(directory, "model.onnx")
+
+            BazModelFileInstaller.install(
+                input = input,
+                target = target,
+                maxBytes = payload.size.toLong(),
+                validationError = "invalid",
+                validate = { it.readBytes().contentEquals(payload) }
+            )
+
+            assertTrue(target.exists())
+            assertEquals("valid-model-data", target.readText())
+            assertFalse(File(directory, "model.onnx.part").exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun recoversPreviousFileAfterInterruptedReplacement() {
         val directory = Files.createTempDirectory("baz-model-recovery").toFile()
         try {
