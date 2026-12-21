@@ -1,6 +1,7 @@
 package com.bazassistant.app.ai
 
 import java.net.URLEncoder
+import java.net.URI
 
 data class AiGroundingSource(
     val title: String,
@@ -26,7 +27,7 @@ object AiGroundingFormatter {
             .distinctBy { it.url }
             .take(8)
         val safeQueries = searchQueries
-            .map(String::trim)
+            .map { it.replace("\\n", " ").replace("\\r", " ").trim().take(200) }
             .filter(String::isNotEmpty)
             .distinct()
             .take(4)
@@ -57,7 +58,11 @@ object AiGroundingFormatter {
         }.trim()
     }
 
-    private fun isWebUrl(value: String): Boolean =
-        value.startsWith("https://", ignoreCase = true) ||
-            value.startsWith("http://", ignoreCase = true)
+    private fun isWebUrl(value: String): Boolean = try {
+        val uri = URI(value.trim())
+        (uri.scheme.equals("https", ignoreCase = true) ||
+            uri.scheme.equals("http", ignoreCase = true)) && !uri.host.isNullOrBlank()
+    } catch (_: Exception) {
+        false
+    }
 }
