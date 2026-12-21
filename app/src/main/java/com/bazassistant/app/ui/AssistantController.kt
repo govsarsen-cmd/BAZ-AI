@@ -692,6 +692,7 @@ class AssistantController(
         } catch (_: Exception) { }
         activeAiCall?.cancel()
         activeAiCall = null
+        commandEngine.close()
         clearSpeechSequence()
         speechOutput.onSpeakingChanged = null
         speechOutput.shutdown()
