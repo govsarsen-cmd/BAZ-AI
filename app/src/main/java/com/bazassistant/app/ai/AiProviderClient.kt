@@ -107,17 +107,26 @@ class AiProviderClient(context: Context? = null) {
         }
 
         val messages = JSONArray()
-        messages.put(
-            JSONObject()
-                .put("role", "system")
-                .put("content", resolvedSystemPrompt)
-        )
+        // Groq's current reasoning-model guidance recommends putting instructions
+        // in the user message rather than sending a system-role message.
+        if (provider != AiProvider.GROQ) {
+            messages.put(
+                JSONObject()
+                    .put("role", "system")
+                    .put("content", resolvedSystemPrompt)
+            )
+        }
         safeHistory.forEach { item ->
             if (item.role == "user" || item.role == "assistant") {
                 messages.put(JSONObject().put("role", item.role).put("content", item.content))
             }
         }
-        messages.put(JSONObject().put("role", "user").put("content", userMessage))
+        val finalUserMessage = if (provider == AiProvider.GROQ) {
+            "Инструкции ассистента:\n$resolvedSystemPrompt\n\nСообщение пользователя:\n$userMessage"
+        } else {
+            userMessage
+        }
+        messages.put(JSONObject().put("role", "user").put("content", finalUserMessage))
 
         val payload = JSONObject()
             .put("model", model)
