@@ -29,6 +29,7 @@ class AiSettingsActivity : Activity() {
     private lateinit var accountIdLabel: TextView
     private lateinit var status: TextView
     private lateinit var bezmezhauDnsCheckBox: CheckBox
+    private lateinit var geminiGoogleSearchCheckBox: CheckBox
     private var testCall: Call? = null
     private var updatingModels = false
     private var selectedProvider: AiProvider = AiProvider.GROQ
@@ -120,6 +121,28 @@ class AiSettingsActivity : Activity() {
             12f, false, 2
         ))
 
+        root.addView(text("Интернет-поиск Gemini", 18f, true, 18))
+        geminiGoogleSearchCheckBox = CheckBox(this).apply {
+            setTextColor(palette.primary)
+            buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            text = "Разрешить Gemini искать актуальную информацию через Google Search"
+            isChecked = AiProviderSettings.isGeminiGoogleSearchEnabled(this@AiSettingsActivity)
+            visibility = if (selectedProvider == AiProvider.GEMINI) View.VISIBLE else View.GONE
+            setOnCheckedChangeListener { _, checked ->
+                AiProviderSettings.setGeminiGoogleSearchEnabled(this@AiSettingsActivity, checked)
+                status.text = if (checked) {
+                    "Google Search включён. Текст вопроса и поисковые запросы могут обрабатываться Google Search."
+                } else {
+                    "Google Search выключен. Gemini будет отвечать без встроенного веб-поиска."
+                }
+            }
+        }
+        root.addView(geminiGoogleSearchCheckBox, params(4))
+        root.addView(text(
+            "Поиск выполняется на стороне Google. Передавай только несекретные вопросы. Функция выключена по умолчанию, работает только для Gemini и может расходовать отдельную квоту/оплату Google Search.",
+            12f, false, 2
+        ))
+
         root.addView(makeButton("СОХРАНИТЬ ДАННЫЕ ПРОВАЙДЕРА") {
             saveCredentials()
         }, params(10))
@@ -208,6 +231,7 @@ class AiSettingsActivity : Activity() {
         accountIdLabel.visibility = if (needsAccount) View.VISIBLE else View.GONE
         accountIdInput.visibility = if (needsAccount) View.VISIBLE else View.GONE
         accountIdInput.text?.clear()
+        geminiGoogleSearchCheckBox.visibility = if (provider == AiProvider.GEMINI) View.VISIBLE else View.GONE
         if (needsAccount) {
             accountIdInput.setText(credentialStore.read(provider)?.accountId.orEmpty())
         }
@@ -245,24 +269,38 @@ class AiSettingsActivity : Activity() {
         }
         testCall?.cancel()
         val answer = StringBuilder()
-        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён…"
+        val searchEnabled = selectedProvider == AiProvider.GEMINI &&
+            AiProviderSettings.isGeminiGoogleSearchEnabled(this)
+        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday} запросов сегодня…"
         testCall = try {
             client.stream(
                 provider = selectedProvider,
                 model = selection.model,
                 credentials = credentials,
                 history = emptyList(),
-                userMessage = "Ответь одной короткой фразой: подключение BAZ работает.",
+                userMessage = if (searchEnabled) {
+                    "Используй Google Search, чтобы найти актуальную официальную информацию о последнем выпуске Android. Кратко ответь и опирайся на найденные источники."
+                } else {
+                    "Ответь одной короткой фразой: подключение BAZ работает."
+                },
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
                         answer.append(text)
                         runOnUiThread { if (!isFinishing && !isDestroyed) status.text = answer.toString() }
                     }
 
+                    override fun onGrounding(sources: List<AiGroundingSource>, searchQueries: List<String>) {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                status.text = "Google Search: запросов ${searchQueries.size}, источников ${sources.size}.\n" + answer.toString()
+                            }
+                        }
+                    }
+
                     override fun onComplete() {
                         runOnUiThread {
                             if (isFinishing || isDestroyed) return@runOnUiThread
-                            status.text = "Подключение ${selectedProvider.displayName} работает. Ответ: ${answer.toString().trim()}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
+                            status.text = "Подключение ${selectedProvider.displayName} работает. Ответ: ${answer.toString().trim()}\n${if (searchEnabled) "Google Search был включён для этой проверки." else "Google Search не использовался."}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
                             testCall = null
                         }
                     }
@@ -285,7 +323,10 @@ class AiSettingsActivity : Activity() {
     private fun updateCredentialStatus() {
         val saved = credentialStore.read(selectedProvider) != null
         val quota = OpenRouterQuota.status(this)
-        status.text = "Провайдер: ${selectedProvider.displayName}\nУчётные данные: ${if (saved) "сохранены" else "не заданы"}\nЛимит BAZ: $quota"
+        val searchStatus = if (selectedProvider == AiProvider.GEMINI) {
+            "\\nGoogle Search: ${if (AiProviderSettings.isGeminiGoogleSearchEnabled(this)) "включён" else "выключен"}"
+        } else ""
+        status.text = "Провайдер: ${selectedProvider.displayName}\\nУчётные данные: ${if (saved) "сохранены" else "не заданы"}$searchStatus\\nЛимит BAZ: $quota"
     }
 
     override fun onDestroy() {
