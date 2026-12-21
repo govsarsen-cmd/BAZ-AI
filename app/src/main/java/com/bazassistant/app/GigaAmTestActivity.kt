@@ -26,6 +26,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import com.bazassistant.app.ui.BazModelInstallValidation
+import com.bazassistant.app.ui.BazModelFileInstaller
 
 /**
  * Stage 2 proof-of-concept: one-shot offline transcription with GigaAM-v4 CTC E2E.
@@ -188,35 +189,21 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun copyUriToFile(uri: Uri, target: File, validate: (File) -> Boolean) {
-        target.parentFile?.mkdirs()
-        val temporary = File(target.parentFile, target.name + ".part")
-        try {
-            val input = contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Android не смог открыть выбранный файл")
-            input.use { source ->
-                FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) }
-            }
-            if (!validate(temporary)) {
-                throw IllegalArgumentException(
-                    if (target.name == BazModelInstallValidation.MODEL_NAME) {
-                        "Размер model.int8.onnx должен быть от 100 МБ до 2 ГБ."
-                    } else {
-                        "Размер tokens.txt должен быть от 100 байт до 20 МБ."
-                    }
-                )
-            }
-            // Do not discard a previously working file until the new candidate is valid.
-            if (target.exists() && !target.delete()) {
-                throw IllegalStateException("Не удалось заменить старый файл ${target.name}")
-            }
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
-            }
-        } catch (e: Exception) {
-            temporary.delete()
-            throw e
-        }
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Android не смог открыть выбранный файл")
+        val isModel = target.name == BazModelInstallValidation.MODEL_NAME
+        BazModelFileInstaller.install(
+            input = input,
+            target = target,
+            maxBytes = if (isModel) BazModelInstallValidation.MODEL_MAX_BYTES
+                else BazModelInstallValidation.TOKENS_MAX_BYTES,
+            validationError = if (isModel) {
+                "Размер model.int8.onnx должен быть от 100 МБ до 2 ГБ."
+            } else {
+                "Размер tokens.txt должен быть от 100 байт до 20 МБ."
+            },
+            validate = validate
+        )
     }
 
     private fun refreshFilesStatus() {
