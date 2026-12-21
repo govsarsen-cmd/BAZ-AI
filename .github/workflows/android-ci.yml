@@ -26,6 +26,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
       - name: Record source revision
         run: git rev-parse HEAD
 
@@ -46,13 +49,13 @@ jobs:
           gradle-version: '9.6.0'
 
       - name: Run unit tests
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Compile debug Kotlin
-        run: gradle --no-daemon --stacktrace :app:compileDebugKotlin
+        run: ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin
 
       - name: Assemble debug APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v6
