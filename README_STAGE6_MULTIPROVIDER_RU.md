@@ -18,7 +18,7 @@ Stage 6 extends the existing OpenRouter integration with Groq, Google Gemini and
 1. Open **BAZ · Voice Loop → НАСТРОЙКИ ИИ · ПРОВАЙДЕРЫ**.
 2. Select a provider and model.
 3. Enter its API key and save it.
-4. For Cloudflare, also enter the 32-character Account ID. Create a Workers AI API token with `Workers AI - Read` and `Workers AI - Edit`.
+4. For Cloudflare, also enter the 32-character Account ID. For this `/ai/v1/chat/completions` endpoint, create a token with `Account > Workers AI > Read`; the broader `Edit` permission is not required.
 5. Enable cloud-text consent only if you want to send recognized questions to the selected provider.
 6. Press **ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ**.
 
