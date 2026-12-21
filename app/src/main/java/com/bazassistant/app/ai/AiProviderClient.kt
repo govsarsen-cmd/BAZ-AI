@@ -38,14 +38,18 @@ internal object AiRequestPolicy {
             .toList()
             .takeLast(MAX_HISTORY_MESSAGES)
 
-        var remaining = MAX_HISTORY_TOTAL_CHARS
-        return eligible.asReversed().mapNotNull { item ->
-            if (remaining <= 0) return@mapNotNull null
-            val length = minOf(item.content.length, MAX_HISTORY_MESSAGE_CHARS, remaining)
-            if (length <= 0) return@mapNotNull null
-            remaining -= length
-            AiChatMessage(item.role, item.content.take(length))
-        }.asReversed()
+        if (eligible.isEmpty()) return emptyList()
+
+        // Share the total budget across the selected messages instead of letting
+        // the newest four long messages erase the rest of the conversation.
+        val perMessageBudget = minOf(
+            MAX_HISTORY_MESSAGE_CHARS,
+            MAX_HISTORY_TOTAL_CHARS / eligible.size
+        )
+        return eligible.mapNotNull { item ->
+            val content = item.content.take(perMessageBudget)
+            content.takeIf { it.isNotBlank() }?.let { AiChatMessage(item.role, it) }
+        }
     }
 }
 
