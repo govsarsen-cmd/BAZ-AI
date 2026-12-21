@@ -166,6 +166,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         activeCall?.cancel()
         activeCall = null
+        commandEngine.shutdown()
         aiProviderClient.shutdown()
         speechOutput.shutdown()
         super.onDestroy()
