@@ -17,7 +17,7 @@ class ArithmeticExpressionParser {
             .replace(Regex("\\s+(?:разделить|поделить)\\s+на\\s+"), "/")
             .replace(',', '.')
             .trim()
-        if (expression.isBlank()) return null
+        if (expression.isBlank() || expression.length > MAX_EXPRESSION_CHARS) return null
 
         val tokens = mutableListOf<String>()
         val parts = Regex("""[()+*/%-]|[^()+*/%-]+""").findAll(expression)
@@ -31,6 +31,7 @@ class ArithmeticExpressionParser {
                 if (!number.isFinite()) return null
                 tokens += BigDecimal.valueOf(number).stripTrailingZeros().toPlainString()
             }
+            if (tokens.size > MAX_TOKENS) return null
         }
         if (tokens.isEmpty()) return null
 
@@ -43,6 +44,7 @@ class ArithmeticExpressionParser {
 
     private class Parser(private val tokens: List<String>) {
         private var position = 0
+        private var nestingDepth = 0
 
         fun isAtEnd(): Boolean = position >= tokens.size
 
@@ -77,24 +79,30 @@ class ArithmeticExpressionParser {
         }
 
         private fun factor(): Double {
-            when (peek()) {
-                "+" -> {
-                    advance()
-                    return factor()
+            nestingDepth += 1
+            require(nestingDepth <= MAX_NESTING_DEPTH) { "Expression nesting is too deep" }
+            try {
+                when (peek()) {
+                    "+" -> {
+                        advance()
+                        return factor()
+                    }
+                    "-" -> {
+                        advance()
+                        return -factor()
+                    }
+                    "(" -> {
+                        advance()
+                        val value = expression()
+                        require(advance() == ")") { "Missing closing parenthesis" }
+                        return value
+                    }
                 }
-                "-" -> {
-                    advance()
-                    return -factor()
-                }
-                "(" -> {
-                    advance()
-                    val value = expression()
-                    require(advance() == ")") { "Missing closing parenthesis" }
-                    return value
-                }
+                val number = advance()
+                return number.toDoubleOrNull() ?: error("Expected number")
+            } finally {
+                nestingDepth -= 1
             }
-            val number = advance()
-            return number.toDoubleOrNull() ?: error("Expected number")
         }
 
         private fun peek(): String? = tokens.getOrNull(position)
@@ -103,5 +111,11 @@ class ArithmeticExpressionParser {
             check(!isAtEnd()) { "Unexpected end of expression" }
             return tokens[position++]
         }
+    }
+
+    private companion object {
+        const val MAX_EXPRESSION_CHARS = 256
+        const val MAX_TOKENS = 128
+        const val MAX_NESTING_DEPTH = 16
     }
 }
