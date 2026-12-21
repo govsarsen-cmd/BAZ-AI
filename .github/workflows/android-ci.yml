@@ -43,13 +43,13 @@ jobs:
           gradle-version: '9.6.0'
 
       - name: Run unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Compile debug Kotlin
-        run: gradle --no-daemon :app:compileDebugKotlin
+        run: gradle --no-daemon --stacktrace :app:compileDebugKotlin
 
       - name: Assemble debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v6
