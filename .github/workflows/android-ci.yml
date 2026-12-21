@@ -23,6 +23,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Record source revision
+        run: git rev-parse HEAD
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
