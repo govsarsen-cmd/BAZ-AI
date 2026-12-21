@@ -34,4 +34,6 @@ dependencies {
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
+
+    testImplementation("junit:junit:4.13.2")
 }
