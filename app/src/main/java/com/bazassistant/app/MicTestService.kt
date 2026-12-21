@@ -130,10 +130,16 @@ class MicTestService : Service() {
             throw IllegalStateException("AudioRecord did not initialize")
         }
 
-        recorder.startRecording()
-        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            recorder.release()
-            throw IllegalStateException("AudioRecord did not enter RECORDSTATE_RECORDING")
+        try {
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("AudioRecord did not enter RECORDSTATE_RECORDING")
+            }
+        } catch (error: Exception) {
+            // The recorder is not assigned to the service field until startup succeeds.
+            // Release the local instance here so a failed start cannot leak the mic resource.
+            runCatching { recorder.release() }
+            throw error
         }
 
         audioRecord = recorder
