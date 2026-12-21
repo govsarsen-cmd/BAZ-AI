@@ -379,7 +379,14 @@ class GeminiLiveActivity : ComponentActivity() {
             }
         })
 
-        socket = newSocket
+        // OkHttp may dispatch onFailure/onClosed before newWebSocket() returns. Only
+        // publish the socket if this connection generation is still current; otherwise
+        // a late assignment would resurrect a socket that disconnectLive() already cleared.
+        if (sessionGeneration.get() == sessionId) {
+            socket = newSocket
+        } else {
+            newSocket.cancel()
+        }
     }
 
     private fun startMicrophone(webSocket: WebSocket, sessionId: Long) {
@@ -548,7 +555,7 @@ class GeminiLiveActivity : ComponentActivity() {
     }
 
     private fun isCurrentSession(sessionId: Long, webSocket: WebSocket): Boolean =
-        sessionGeneration.get() == sessionId && socket === webSocket
+        sessionGeneration.get() == sessionId && (socket == null || socket === webSocket)
 
     private fun disconnectLive(message: String, expectedSessionId: Long? = null) {
         if (expectedSessionId != null && sessionGeneration.get() != expectedSessionId) return
