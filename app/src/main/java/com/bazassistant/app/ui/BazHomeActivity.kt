@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,7 +106,21 @@ class BazHomeActivity : ComponentActivity() {
                 })
             }
             LaunchedEffect(controller) { status = controller.modelStatus() }
-            DisposableEffect(controller) { onDispose { controller.close() } }
+            DisposableEffect(controller) {
+                val lifecycle = this@BazHomeActivity.lifecycle
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_PAUSE) {
+                        // This screen does not run a foreground microphone service.
+                        // Stop capture and pending cloud/TTS work when the app leaves it.
+                        controller.cancelRequest()
+                    }
+                }
+                lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycle.removeObserver(observer)
+                    controller.close()
+                }
+            }
 
             val pipelineState by controller.uiState.collectAsState()
             LaunchedEffect(pipelineState) {
