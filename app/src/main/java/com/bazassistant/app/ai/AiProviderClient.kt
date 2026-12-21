@@ -257,8 +257,8 @@ class AiProviderClient(context: Context? = null) {
      */
     /**
      * Native Gemini Interactions API path with Google Search grounding.
-     * Grounding citations and Search Suggestions arrive as stream deltas, so no
-     * server-side interaction storage or follow-up retrieval is required.
+     * The completed resource is read briefly for its citations and suggestions,
+     * then deletion is attempted immediately. Google's retention rules still apply.
      */
     private fun streamGeminiWithGoogleSearch(
         model: String,
@@ -340,7 +340,7 @@ class AiProviderClient(context: Context? = null) {
                     fun addQueries(array: JSONArray?) {
                         if (array == null) return
                         for (index in 0 until array.length()) {
-                            array.optString(index).trim()
+                            array.optString(index).trim().take(200)
                                 .takeIf { it.isNotEmpty() }?.let(searchQueries::add)
                         }
                     }
