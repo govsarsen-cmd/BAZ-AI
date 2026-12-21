@@ -90,7 +90,7 @@ class MicTestService : Service() {
     private fun startAsForeground() {
         createNotificationChannel()
         val notification = buildNotification("Микрофонный тест активен. Аудио не сохраняется.")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
