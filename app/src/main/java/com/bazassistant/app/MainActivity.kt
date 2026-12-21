@@ -703,7 +703,7 @@ class MainActivity : Activity() {
                     return true
                 }
             }
-            loadDataWithBaseURL("https://www.google.com/", html.take(32_000), "text/html", "UTF-8", null)
+            loadDataWithBaseURL("https://www.google.com/", html.take(8_000), "text/html", "UTF-8", null)
         }
         container.addView(webView, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(112)
