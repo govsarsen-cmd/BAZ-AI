@@ -30,6 +30,7 @@ import java.io.FileOutputStream
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import com.bazassistant.app.commands.LocalCommandEngine
 import com.bazassistant.app.performance.PerfMonitor
 import com.bazassistant.app.ui.BazModelInstallValidation
@@ -70,6 +71,10 @@ class VoiceLoopActivity : Activity() {
     }
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val requestGeneration = AtomicLong(0L)
+    private val aiCallLock = Any()
+    @Volatile private var isProcessing = false
+    @Volatile private var activeAiCall: Call? = null
     private val modelFile: File by lazy { File(filesDir, "models/gigaam-v4/model.int8.onnx") }
     private val tokensFile: File by lazy { File(filesDir, "models/gigaam-v4/tokens.txt") }
     private val vadFile: File by lazy { File(filesDir, "models/gigaam-v4/silero_vad.int8.onnx") }
@@ -93,8 +98,40 @@ class VoiceLoopActivity : Activity() {
     // BAZ_STAGE6_MULTIPROVIDER
     private lateinit var aiCredentialStore: AiCredentialStore
     private lateinit var aiProviderClient: AiProviderClient
-    private var activeAiCall: Call? = null
     private val aiHistory = mutableListOf<AiChatMessage>()
+
+    private fun cancelActiveAiCall() {
+        val call = synchronized(aiCallLock) {
+            activeAiCall.also { activeAiCall = null }
+        }
+        call?.cancel()
+    }
+
+    private fun assignActiveAiCall(requestId: Long, call: Call) {
+        val stale = synchronized(aiCallLock) {
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) true
+            else {
+                activeAiCall = call
+                false
+            }
+        }
+        if (stale) call.cancel()
+    }
+
+    private fun clearActiveAiCall(requestId: Long) {
+        synchronized(aiCallLock) {
+            if (requestId == requestGeneration.get()) activeAiCall = null
+        }
+    }
+
+    private fun finishProcessing(requestId: Long) {
+        if (requestId == requestGeneration.get()) {
+            isProcessing = false
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) refreshFiles()
+            }
+        }
+    }
     private lateinit var cancelAiButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,9 +200,16 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeButton("ЭКСПОРТ МЕТРИК CSV") { PerfMonitor.exportAndShare(this) }, topParams(8))
         root.addView(makeButton("P50 / P95 · СТАТИСТИКА") { AlertDialog.Builder(this).setTitle("BAZ Performance").setMessage(PerfMonitor.report()).setPositiveButton("Закрыть", null).show() }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
+            requestGeneration.incrementAndGet()
+            cancelActiveAiCall()
             aiHistory.clear()
+            isListening = false
+            try { audioRecord?.stop() } catch (_: Exception) { }
+            isProcessing = false
+            speechOutput.stop()
             interpretationText.text = "Контекст разговора очищен."
             statusText.text = "Локальный контекст очищен."
+            refreshFiles()
         }, topParams(8))
         cancelAiButton = makeButton("ОТМЕНИТЬ AI-ЗАПРОС") { cancelAiRequest() }.apply {
             visibility = View.GONE
@@ -382,12 +426,16 @@ class VoiceLoopActivity : Activity() {
             "Tokens: ${if (tokensOk) "готовы" else "не найдены — выбери их на экране Stage 2"}\n" +
             "Silero VAD: ${if (vadOk) "готов" else "нужно выбрать файл"}"
         vadButton.isEnabled = !isListening
-        listenButton.isEnabled = !isListening && modelOk && tokensOk && vadOk
+        listenButton.isEnabled = !isListening && !isProcessing && modelOk && tokensOk && vadOk
     }
 
     private fun toggleListening() {
         if (isListening) {
             stopListeningByUser()
+            return
+        }
+        if (isProcessing) {
+            statusText.text = "Предыдущая фраза ещё обрабатывается. Подожди завершения."
             return
         }
         if (!BazModelInstallValidation.isModelReady(modelFile) ||
@@ -429,16 +477,18 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun startListening() {
+        if (isProcessing || isFinishing || isDestroyed) return
         if (!BazModelInstallValidation.isModelReady(modelFile) ||
             !BazModelInstallValidation.isTokensReady(tokensFile) ||
-            !BazModelInstallValidation.isVadReady(vadFile)) {
+            !BazModelInstallValidation.isVadReady(vadFile)
+        ) {
             isListening = false
             statusText.text = "Файлы GigaAM, tokens.txt или Silero VAD отсутствуют либо имеют неверный размер."
             refreshFiles()
             return
         }
-        activeAiCall?.cancel()
-        activeAiCall = null
+        val requestId = requestGeneration.incrementAndGet()
+        cancelActiveAiCall()
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         speechOutput.stop()
         isListening = true
@@ -450,7 +500,7 @@ class VoiceLoopActivity : Activity() {
         statusText.text = "Слушаю… произнеси одну команду и сделай паузу примерно полсекунды."
         transcriptText.text = "Слушаю микрофон…"
         interpretationText.text = "Жду конец фразы по Silero VAD."
-        captureThread = Thread({ captureWithVadAndRecognize() }, "BAZ-Stage4-VoiceLoop").apply {
+        captureThread = Thread({ captureWithVadAndRecognize(requestId) }, "BAZ-Stage4-VoiceLoop").apply {
             isDaemon = true
             start()
         }
@@ -464,7 +514,7 @@ class VoiceLoopActivity : Activity() {
         listenButton.isEnabled = false
     }
 
-    private fun captureWithVadAndRecognize() {
+    private fun captureWithVadAndRecognize(requestId: Long) {
         var vad: Vad? = null
         var recorder: AudioRecord? = null
         var speechSamples: FloatArray? = null
@@ -505,6 +555,7 @@ class VoiceLoopActivity : Activity() {
             }
             recorder = localRecorder
             audioRecord = localRecorder
+            if (isFinishing || isDestroyed || !isListening || requestId != requestGeneration.get()) return
             localRecorder.startRecording()
 
             val shortBuffer = ShortArray(VAD_WINDOW)
@@ -512,7 +563,7 @@ class VoiceLoopActivity : Activity() {
             var filled = 0
             var absoluteLevelSum = 0f
             var lastLevelUpdate = 0L
-            while (isListening && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
+            while (isListening && requestId == requestGeneration.get() && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
                 val count = localRecorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
                     if (!isListening) break
@@ -530,7 +581,7 @@ class VoiceLoopActivity : Activity() {
                         if (now - lastLevelUpdate >= 96L) {
                             val level = (absoluteLevelSum / VAD_WINDOW * 4.2f).coerceIn(0f, 1f)
                             runOnUiThread {
-                                if (isListening) assistantOrb?.setInputLevel(level)
+                                if (!isFinishing && !isDestroyed && isListening && requestId == requestGeneration.get()) assistantOrb?.setInputLevel(level)
                             }
                             lastLevelUpdate = now
                         }
@@ -538,7 +589,7 @@ class VoiceLoopActivity : Activity() {
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
-                            runOnUiThread { statusText.text = "Речь обнаружена. Жду конец фразы…" }
+                            runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) statusText.text = "Речь обнаружена. Жду конец фразы…" }
                         }
                         if (!vad.empty()) {
                             val segment = vad.front()
@@ -565,16 +616,16 @@ class VoiceLoopActivity : Activity() {
         } catch (e: Exception) {
             captureError = e.message ?: e.javaClass.simpleName
         } finally {
-            isListening = false
+            if (requestId == requestGeneration.get()) isListening = false
             try { if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder?.stop() } catch (_: Exception) { }
             try { recorder?.release() } catch (_: Exception) { }
             if (audioRecord === recorder) audioRecord = null
             try { vad?.release() } catch (_: Exception) { }
         }
 
-        runOnUiThread { assistantOrb?.setInputLevel(0f) }
+        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+        runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
-        if (isFinishing || isDestroyed) return
         if (captureError != null) {
             runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
@@ -593,10 +644,12 @@ class VoiceLoopActivity : Activity() {
             }
             return
         }
-        recognizeAndInterpret(samples)
+        isProcessing = true
+        runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) refreshFiles() }
+        recognizeAndInterpret(samples, requestId)
     }
 
-    private fun recognizeAndInterpret(samples: FloatArray) {
+    private fun recognizeAndInterpret(samples: FloatArray, requestId: Long) {
         try {
             runOnUiThread {
                 assistantOrb?.setState(BazOrbState.PROCESSING)
