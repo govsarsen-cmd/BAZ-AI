@@ -43,6 +43,8 @@ class AiGroundingFormatterTest {
               <a href="https://www.google.com/search?q=android" onmouseover="evil()">Android</a>
               <a href="javascript:alert(1)">unsafe</a>
               <a href="https://evil.example/search?q=android">external</a>
+              <a href="https://google.com:444/search?q=android">wrong-port</a>
+              <a href="https://evil.example@google.com/search?q=android">userinfo</a>
               <script>stealCookies()</script>
               <img src="https://evil.example/tracker.png">
             </div>
@@ -55,6 +57,10 @@ class AiGroundingFormatterTest {
         assertTrue(safe.contains("Android"))
         assertTrue(safe.contains("unsafe"))
         assertTrue(safe.contains("external"))
+        assertTrue(safe.contains("wrong-port"))
+        assertTrue(safe.contains("userinfo"))
+        assertFalse(safe.contains("google.com:444"))
+        assertFalse(safe.contains("evil.example@"))
         assertFalse(safe.contains("onclick"))
         assertFalse(safe.contains("onmouseover"))
         assertFalse(safe.contains("javascript:"))
