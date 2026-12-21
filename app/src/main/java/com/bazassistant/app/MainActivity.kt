@@ -16,15 +16,13 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableStringBuilder
+import android.text.Html
 import android.text.style.BackgroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.util.Linkify
 import android.text.method.LinkMovementMethod
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.WebSettings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -85,7 +83,7 @@ class MainActivity : Activity() {
     private var selectedTab = TAB_HOME
     private var activeCall: Call? = null
     private var activeStreamConversationId: String? = null
-    private val streamingAnswer = StringBuilder()
+    private val streamingAnswer = StringBuffer()
     private var streamingBubble: TextView? = null
     private var chatInput: EditText? = null
 
@@ -675,40 +673,20 @@ class MainActivity : Activity() {
             background = rounded(palette.raised, 12)
         }
         container.addView(label("Подсказки Google Search", 10f, palette.accent, true))
-        val webView = WebView(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            settings.javaScriptEnabled = false
-            settings.domStorageEnabled = false
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.safeBrowsingEnabled = true
-            settings.setSupportMultipleWindows(false)
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView,
-                    request: android.webkit.WebResourceRequest
-                ): Boolean {
-                    val uri = request.url
-                    val host = uri.host.orEmpty()
-                    if (uri.scheme == "https" &&
-                        (host == "google.com" || host.endsWith(".google.com"))
-                    ) {
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        } catch (_: Exception) {
-                            Toast.makeText(this@MainActivity, "Не удалось открыть ссылку.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    return true
-                }
+        val safeHtml = AiGroundingFormatter.sanitizeSearchSuggestionsHtml(html)
+        if (safeHtml.isNullOrBlank()) {
+            container.addView(label("Подсказки недоступны.", 12f, palette.muted, false, 4))
+        } else {
+            val suggestions = TextView(this).apply {
+                text = Html.fromHtml(safeHtml, Html.FROM_HTML_MODE_COMPACT)
+                textSize = 12f
+                setTextColor(palette.primary)
+                linksClickable = true
+                movementMethod = LinkMovementMethod.getInstance()
+                setPadding(0, dp(4), 0, 0)
             }
-            loadDataWithBaseURL("https://www.google.com/", html.take(8_000), "text/html", "UTF-8", null)
+            container.addView(suggestions, topParams(2))
         }
-        container.addView(webView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(112)
-        ))
         return container
     }
 
