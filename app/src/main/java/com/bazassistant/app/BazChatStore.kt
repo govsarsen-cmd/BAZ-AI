@@ -42,9 +42,9 @@ object BazChatStore {
             val array = JSONArray(raw)
             if (array.length() > MAX_CONVERSATIONS) needsRewrite = true
             val conversations = mutableListOf<BazChatConversation>()
-            val conversationStart = (array.length() - MAX_CONVERSATIONS).coerceAtLeast(0)
+            val conversationEnd = minOf(array.length(), MAX_CONVERSATIONS)
 
-            for (index in conversationStart until array.length()) {
+            for (index in 0 until conversationEnd) {
                 val item = array.optJSONObject(index)
                 if (item == null) {
                     needsRewrite = true
