@@ -37,6 +37,18 @@ class MicTestService : Service() {
         private const val SAMPLE_RATE = 16_000
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 9L * 60L * 60L * 1000L
+        private const val MAX_HEARTBEAT_AGE_MS = 3L * 60L * 1000L
+
+        /** Ignore stale persisted state if Android killed the service without onDestroy. */
+        fun isRunning(context: Context): Boolean {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(PREF_RUNNING, false)) return false
+            val heartbeat = prefs.getLong(PREF_LAST_HEARTBEAT, 0L)
+            val age = System.currentTimeMillis() - heartbeat
+            val fresh = heartbeat > 0L && age <= MAX_HEARTBEAT_AGE_MS
+            if (!fresh) prefs.edit().putBoolean(PREF_RUNNING, false).apply()
+            return fresh
+        }
     }
 
     @Volatile
