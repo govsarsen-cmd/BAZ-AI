@@ -266,36 +266,31 @@ class AiProviderClient(context: Context? = null) {
     ): Call {
         require(credentials.apiKey.isNotBlank()) { "Для Gemini нужен API-ключ." }
 
-        val input = JSONArray()
-        history.takeLast(12).forEach { item ->
-            val role = when (item.role) {
-                "user" -> "user_input"
-                "assistant" -> "model_output"
-                else -> null
-            } ?: return@forEach
-            if (item.content.isNotBlank()) {
-                input.put(
-                    JSONObject()
-                        .put("type", role)
-                        .put("content", JSONArray().put(
-                            JSONObject().put("type", "text").put("text", item.content)
-                        ))
-                )
+        // Interactions API accepts a plain-text input here. Keep prior turns role-labelled
+        // inside that text instead of sending output-only model_output steps as input.
+        val conversationInput = buildString {
+            history.takeLast(12).forEach { item ->
+                val roleLabel = when (item.role) {
+                    "user" -> "Пользователь"
+                    "assistant" -> "BAZ"
+                    else -> null
+                } ?: return@forEach
+                if (item.content.isNotBlank()) {
+                    append(roleLabel)
+                    append(": ")
+                    append(item.content)
+                    append('\n')
+                }
             }
+            append("Пользователь: ")
+            append(userMessage)
         }
-        input.put(
-            JSONObject()
-                .put("type", "user_input")
-                .put("content", JSONArray().put(
-                    JSONObject().put("type", "text").put("text", userMessage)
-                ))
-        )
 
         val prompt = systemPrompt ?: appContext?.let { AiPersonaSettings.systemPrompt(it) }
             ?: AiPersonaSettings.defaultSystemPrompt()
         val payload = JSONObject()
             .put("model", model)
-            .put("input", input)
+            .put("input", conversationInput)
             .put("system_instruction", prompt)
             .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
             .put("generation_config", JSONObject().put("max_output_tokens", maxTokens.coerceIn(128, 4096)))
