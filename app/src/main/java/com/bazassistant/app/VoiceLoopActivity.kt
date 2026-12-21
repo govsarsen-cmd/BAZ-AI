@@ -399,12 +399,13 @@ class VoiceLoopActivity : Activity() {
             stopListeningByUser()
             return
         }
-        if (!modelFile.isFile || !tokensFile.isFile) {
-            statusText.text = "Сначала открой экран Stage 2 и выбери модель GigaAM-v4 и tokens.txt."
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
+            statusText.text = "Сначала открой экран Stage 2 и выбери корректные модель GigaAM-v4 и tokens.txt."
             return
         }
-        if (!vadFile.isFile) {
-            statusText.text = "Сначала выбери silero_vad.int8.onnx."
+        if (!BazModelInstallValidation.isVadReady(vadFile)) {
+            statusText.text = "Сначала выбери корректный silero_vad.int8.onnx."
             return
         }
         val stage1Running = getSharedPreferences(MicTestService.PREFS_NAME, MODE_PRIVATE)
@@ -437,6 +438,14 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun startListening() {
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile) ||
+            !BazModelInstallValidation.isVadReady(vadFile)) {
+            isListening = false
+            statusText.text = "Файлы GigaAM, tokens.txt или Silero VAD отсутствуют либо имеют неверный размер."
+            refreshFiles()
+            return
+        }
         activeAiCall?.cancel()
         activeAiCall = null
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
