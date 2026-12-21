@@ -787,22 +787,15 @@ class MainActivity : Activity() {
     private fun sendChatMessage(rawText: String, appendUser: Boolean = true) {
         val query = rawText.trim()
         if (query.isBlank()) return
-        // Reject oversized input before scanning, saving it, or invoking local parsers.
-        if (query.length > AiRequestPolicy.MAX_USER_MESSAGE_CHARS) {
-            Toast.makeText(
-                this,
-                "Сообщение слишком длинное. Максимум ${AiRequestPolicy.MAX_USER_MESSAGE_CHARS} символов.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
         if (activeCall != null) {
             Toast.makeText(this, "Сначала дождись ответа или отмени текущий запрос.", Toast.LENGTH_SHORT).show()
             return
         }
+
+        // Reject oversized input before scanning, saving it, or invoking local parsers.
         if (query.length > AiRequestPolicy.MAX_USER_MESSAGE_CHARS) {
-            val conversation = ensureActiveConversation()
             if (!appendUser) {
+                val conversation = ensureActiveConversation()
                 val index = conversation.messages.indexOfLast { it.role == "user" && it.content == query }
                 if (index >= 0) {
                     conversation.messages[index] = BazChatMessage(
@@ -810,11 +803,17 @@ class MainActivity : Activity() {
                         "[Сообщение скрыто: превышен допустимый размер]"
                     )
                 }
+                addAssistantMessage(
+                    conversation,
+                    "Сообщение слишком длинное. Максимум — ${AiRequestPolicy.MAX_USER_MESSAGE_CHARS} символов; исходный текст не сохранён и не отправлен."
+                )
+            } else {
+                Toast.makeText(
+                    this,
+                    "Сообщение слишком длинное. Максимум ${AiRequestPolicy.MAX_USER_MESSAGE_CHARS} символов.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
-            addAssistantMessage(
-                conversation,
-                "Сообщение слишком длинное. Максимум — ${AiRequestPolicy.MAX_USER_MESSAGE_CHARS} символов; исходный текст не сохранён и не отправлен."
-            )
             return
         }
 
