@@ -912,8 +912,11 @@ class MainActivity : Activity() {
                             )
                             current.updatedAt = System.currentTimeMillis()
                             persistConversations()
-                            if (activeChatId == current.id && selectedTab == TAB_CHATS) showConversation(current)
-                            else if (selectedTab == TAB_CHATS) showChatList()
+                            if (selectedTab == TAB_CHATS) {
+                                val visibleConversation = findConversation(activeChatId)
+                                if (visibleConversation != null) showConversation(visibleConversation)
+                                else showChatList()
+                            }
                         }
                     }
 
@@ -927,8 +930,11 @@ class MainActivity : Activity() {
                             current.messages.add(BazChatMessage("assistant", message))
                             current.updatedAt = System.currentTimeMillis()
                             persistConversations()
-                            if (activeChatId == current.id && selectedTab == TAB_CHATS) showConversation(current)
-                            else if (selectedTab == TAB_CHATS) showChatList()
+                            if (selectedTab == TAB_CHATS) {
+                                val visibleConversation = findConversation(activeChatId)
+                                if (visibleConversation != null) showConversation(visibleConversation)
+                                else showChatList()
+                            }
                         }
                     }
                 },
