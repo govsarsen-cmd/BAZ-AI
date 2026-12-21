@@ -282,6 +282,7 @@ class GeminiLiveActivity : ComponentActivity() {
                     }
 
                     if (message.has("setupComplete")) {
+                        if (setupComplete) return
                         setupComplete = true
                         running.set(true)
                         runOnUiThread {
