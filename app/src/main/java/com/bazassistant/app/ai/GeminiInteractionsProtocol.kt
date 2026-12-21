@@ -13,7 +13,4 @@ internal object GeminiInteractionsProtocol {
 
     fun streamingUrl(): HttpUrl =
         HTTPS_ENDPOINT.toHttpUrl()
-            .newBuilder()
-            .addQueryParameter("alt", "sse")
-            .build()
 }
