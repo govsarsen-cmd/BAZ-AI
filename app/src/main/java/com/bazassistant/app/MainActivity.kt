@@ -83,42 +83,44 @@ class MainActivity : Activity() {
     private var selectedTab = TAB_HOME
     private var activeCall: Call? = null
     private val streamingStateLock = Any()
+    private var streamingRequestGeneration = 0L
     private var activeStreamConversationId: String? = null
     private val streamingAnswer = StringBuilder()
     private var streamingBubble: TextView? = null
     private var chatInput: EditText? = null
 
-    private fun beginStreaming(conversationId: String) {
+    private fun beginStreaming(conversationId: String): Long =
         synchronized(streamingStateLock) {
+            streamingRequestGeneration += 1
             activeStreamConversationId = conversationId
             streamingAnswer.setLength(0)
+            streamingRequestGeneration
         }
-    }
 
     private fun streamingAnswerSnapshot(conversationId: String): String? =
         synchronized(streamingStateLock) {
             if (activeStreamConversationId == conversationId) streamingAnswer.toString() else null
         }
 
-    private fun publishStreamingAnswer(conversationId: String, answer: String): Boolean =
+    private fun publishStreamingAnswer(generation: Long, conversationId: String, answer: String): Boolean =
         synchronized(streamingStateLock) {
-            if (activeStreamConversationId != conversationId) {
-                false
-            } else {
+            if (streamingRequestGeneration != generation || activeStreamConversationId != conversationId) false
+            else {
                 streamingAnswer.setLength(0)
                 streamingAnswer.append(answer)
                 true
             }
         }
 
-    private fun isStreamingConversation(conversationId: String): Boolean =
-        synchronized(streamingStateLock) { activeStreamConversationId == conversationId }
-
-    private fun finishStreaming(conversationId: String): Boolean =
+    private fun isStreamingRequest(generation: Long, conversationId: String): Boolean =
         synchronized(streamingStateLock) {
-            if (activeStreamConversationId != conversationId) {
-                false
-            } else {
+            streamingRequestGeneration == generation && activeStreamConversationId == conversationId
+        }
+
+    private fun finishStreaming(generation: Long, conversationId: String): Boolean =
+        synchronized(streamingStateLock) {
+            if (streamingRequestGeneration != generation || activeStreamConversationId != conversationId) false
+            else {
                 activeStreamConversationId = null
                 streamingAnswer.setLength(0)
                 true
@@ -128,6 +130,7 @@ class MainActivity : Activity() {
     private fun cancelCurrentStreaming(): String? =
         synchronized(streamingStateLock) {
             val conversationId = activeStreamConversationId
+            streamingRequestGeneration += 1
             activeStreamConversationId = null
             streamingAnswer.setLength(0)
             conversationId
@@ -851,7 +854,7 @@ class MainActivity : Activity() {
             return
         }
 
-        beginStreaming(conversation.id)
+        val requestGeneration = beginStreaming(conversation.id)
         showConversation(conversation)
         val history = conversation.messages.dropLast(1).takeLast(12)
             .filter { (it.role == "user" || it.role == "assistant") && !AiPrivacy.looksSensitive(it.content) }
@@ -872,9 +875,9 @@ class MainActivity : Activity() {
                     override fun onDelta(text: String) {
                         requestAnswer.append(text)
                         val snapshot = requestAnswer.toString()
-                        if (!publishStreamingAnswer(conversation.id, snapshot)) return
+                        if (!publishStreamingAnswer(requestGeneration, conversation.id, snapshot)) return
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed && isStreamingConversation(conversation.id)) {
+                            if (!isFinishing && !isDestroyed && isStreamingRequest(requestGeneration, conversation.id)) {
                                 streamingBubble?.text = markdown(snapshot)
                             }
                         }
@@ -895,7 +898,7 @@ class MainActivity : Activity() {
                             requestAnswer.toString(), groundingSources, groundingQueries
                         )
                         runOnUiThread {
-                            if (!finishStreaming(conversation.id)) return@runOnUiThread
+                            if (!finishStreaming(requestGeneration, conversation.id)) return@runOnUiThread
                             activeCall = null
                             streamingBubble = null
                             if (isFinishing || isDestroyed) return@runOnUiThread
@@ -916,7 +919,7 @@ class MainActivity : Activity() {
 
                     override fun onError(message: String) {
                         runOnUiThread {
-                            if (!finishStreaming(conversation.id)) return@runOnUiThread
+                            if (!finishStreaming(requestGeneration, conversation.id)) return@runOnUiThread
                             activeCall = null
                             streamingBubble = null
                             if (isFinishing || isDestroyed) return@runOnUiThread
@@ -933,7 +936,7 @@ class MainActivity : Activity() {
                 systemPrompt = CHAT_SYSTEM_PROMPT
             )
         } catch (error: Exception) {
-            finishStreaming(conversation.id)
+            finishStreaming(requestGeneration, conversation.id)
             addAssistantMessage(
                 conversation,
                 error.message ?: "Не удалось запустить запрос. Проверь интернет, настройки провайдера и ключ."
