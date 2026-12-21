@@ -46,7 +46,7 @@ class OpenRouterClient(context: Context? = null) {
         require(AiPrivacy.isCloudTextAllowed(privacyContext)) {
             "Облачный ИИ отключён в настройках приватности."
         }
-        require(apiKey.length >= 12 && '\\r' !in apiKey && '\\n' !in apiKey) {
+        require(apiKey.length >= 12 && '\r' !in apiKey && '\n' !in apiKey) {
             "API-ключ отсутствует или содержит недопустимые символы."
         }
         require(!AiPrivacy.looksSensitive(userMessage)) {
