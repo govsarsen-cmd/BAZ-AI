@@ -20,9 +20,12 @@ class LocalStopwatchStore(context: Context) {
             currentElapsed()
             if (prefs.getBoolean(KEY_RUNNING, false)) return false
         }
+        val accumulated = prefs.getLong(KEY_ACCUMULATED, 0L)
         prefs.edit()
             .putBoolean(KEY_RUNNING, true)
             .putLong(KEY_STARTED_AT, SystemClock.elapsedRealtime())
+            // A resumed stopwatch starts a new lap split after the paused interval.
+            .putLong(KEY_LAST_LAP, accumulated)
             .apply()
         return true
     }
@@ -34,6 +37,7 @@ class LocalStopwatchStore(context: Context) {
         prefs.edit()
             .putBoolean(KEY_RUNNING, false)
             .putLong(KEY_ACCUMULATED, elapsed)
+            .putLong(KEY_LAST_LAP, elapsed)
             .remove(KEY_STARTED_AT)
             .apply()
         return elapsed
