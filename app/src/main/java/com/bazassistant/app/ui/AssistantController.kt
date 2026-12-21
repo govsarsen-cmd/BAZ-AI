@@ -129,9 +129,9 @@ class AssistantController(
         }
         worker.execute {
             try {
-                if (modelFile.isFile && modelFile.length() > 100_000_000L &&
-                    tokensFile.isFile && tokensFile.length() >= 100L &&
-                    vadFile.isFile && vadFile.length() in 50_000L..2_000_000L) {
+                if (BazModelInstallValidation.isModelReady(modelFile) &&
+                    BazModelInstallValidation.isTokensReady(tokensFile) &&
+                    BazModelInstallValidation.isVadReady(vadFile)) {
                     recognizer = createRecognizer()
                     transition(AssistantUiEvent.ModelReady)
                 } else transition(AssistantUiEvent.ModelMissing)
@@ -149,9 +149,9 @@ class AssistantController(
         mutableUiState.value = AssistantUiState.LoadingModel
         worker.execute {
             try {
-                if (!modelFile.isFile || modelFile.length() <= 100_000_000L ||
-                    !tokensFile.isFile || tokensFile.length() < 100L ||
-                    !vadFile.isFile || vadFile.length() !in 50_000L..2_000_000L) {
+                if (!BazModelInstallValidation.isModelReady(modelFile) ||
+                    !BazModelInstallValidation.isTokensReady(tokensFile) ||
+                    !BazModelInstallValidation.isVadReady(vadFile)) {
                     transition(AssistantUiEvent.ModelMissing)
                     return@execute
                 }
@@ -165,9 +165,9 @@ class AssistantController(
     }
 
     fun modelStatus(): String {
-        val modelReady = modelFile.isFile && modelFile.length() > 100_000_000L
-        val tokensReady = tokensFile.isFile && tokensFile.length() >= 100L
-        val vadReady = vadFile.isFile && vadFile.length() in 50_000L..2_000_000L
+        val modelReady = BazModelInstallValidation.isModelReady(modelFile)
+        val tokensReady = BazModelInstallValidation.isTokensReady(tokensFile)
+        val vadReady = BazModelInstallValidation.isVadReady(vadFile)
         return "GigaAM: ${if (modelReady) "готова" else "нет модели"} · " +
             "tokens: ${if (tokensReady) "готовы" else "нет словаря"} · " +
             "Silero VAD: ${if (vadReady) "готов" else "нет модели"}"
@@ -180,13 +180,13 @@ class AssistantController(
             emitState("Нужно разрешение на микрофон.")
             return
         }
-        if (!modelFile.isFile || modelFile.length() <= 100_000_000L ||
-            !tokensFile.isFile || tokensFile.length() < 100L) {
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, "Сначала установи GigaAM-v4 и tokens.txt через режим разработчика."))
             emitState("Сначала установи GigaAM-v4 и tokens.txt через режим разработчика.")
             return
         }
-        if (!vadFile.isFile || vadFile.length() !in 50_000L..2_000_000L) {
+        if (!BazModelInstallValidation.isVadReady(vadFile)) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.MODEL, "Не найдена модель Silero VAD."))
             emitState("Не найдена модель Silero VAD. Выбери её в режиме разработчика.")
             return
