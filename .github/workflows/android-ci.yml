@@ -13,6 +13,7 @@ on:
       - feature/device-control-center
       - feature/premium-redesign-with-developer-mode
       - fix/gemini-reliability-2026-12-21
+      - audit/full-code-review-2026-12-21
 
 permissions:
   contents: read
