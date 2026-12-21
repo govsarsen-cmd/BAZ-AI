@@ -11,7 +11,7 @@ internal object GeminiLiveProtocol {
     const val MODEL = "models/gemini-live-1"
     const val INPUT_RATE = 16_000
     const val OUTPUT_RATE = 24_000
-    const val INPUT_CHUNK_SAMPLES = 1_600
+    const val INPUT_CHUNK_SAMPLES = 320
     const val INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 
     private const val HTTPS_ENDPOINT =
