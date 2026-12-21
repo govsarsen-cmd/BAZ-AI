@@ -93,7 +93,7 @@ class AiSettingsActivity : Activity() {
         val cloudConsent = CheckBox(this).apply {
             setTextColor(palette.primary)
             buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
-            text = "Разрешаю отправлять выбранному облачному ИИ только распознанный текст моих несекретных вопросов и ограниченную историю диалога (до 12 сообщений). Аудио, локальные команды, Telegram-уведомления и API-ключи не отправляются. Согласие можно отключить здесь."
+            text = "Разрешаю отправлять выбранному облачному ИИ только текст моих несекретных вопросов (введённый вручную или распознанный из речи) и ограниченную историю диалога (до 12 сообщений). Аудио, локальные команды, Telegram-уведомления и API-ключи не отправляются. Согласие можно отключить здесь."
             isChecked = AiPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 AiPrivacy.setCloudTextAllowed(this@AiSettingsActivity, checked)
