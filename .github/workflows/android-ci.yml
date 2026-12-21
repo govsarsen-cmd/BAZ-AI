@@ -57,6 +57,17 @@ jobs:
       - name: Run Android lint
         run: ./gradlew --no-daemon --stacktrace :app:lintDebug
 
+      - name: Upload Android lint report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: BAZ-lint-report
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Assemble debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
