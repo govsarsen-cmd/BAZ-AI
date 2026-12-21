@@ -136,7 +136,6 @@ class AiProviderClient(context: Context? = null) {
 
         val call = http.newCall(requestBuilder.build())
         executor.execute {
-            var interactionId: String? = null
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
@@ -313,6 +312,7 @@ class AiProviderClient(context: Context? = null) {
 
         val call = http.newCall(request)
         executor.execute {
+            var interactionId: String? = null
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
