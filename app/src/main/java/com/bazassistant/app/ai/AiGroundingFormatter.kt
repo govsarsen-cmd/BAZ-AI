@@ -8,6 +8,12 @@ data class AiGroundingSource(
     val snippet: String = ""
 )
 
+data class AiGroundingMetadata(
+    val sources: List<AiGroundingSource>,
+    val searchQueries: List<String>,
+    val searchSuggestionsHtml: String? = null
+)
+
 /** Formats verified Google Search metadata as visible, tappable links in the chat transcript. */
 object AiGroundingFormatter {
     fun appendToAnswer(
