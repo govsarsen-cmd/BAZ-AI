@@ -24,6 +24,9 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.Executors
 
 /**
@@ -154,15 +157,9 @@ class GigaAmTestActivity : Activity() {
                     throw IllegalArgumentException("Выбери именно tokens.txt")
                 }
 
-                copyUriToFile(uri, target)
-                if (requestCode == PICK_MODEL && target.length() < 100_000_000L) {
-                    target.delete()
-                    throw IllegalArgumentException("Модель слишком маленькая. Проверь, что выбран model.int8.onnx (~242 МБ).")
-                }
-                if (requestCode == PICK_TOKENS && target.length() < 100L) {
-                    target.delete()
-                    throw IllegalArgumentException("Файл tokens.txt пустой или неполный.")
-                }
+                val minBytes = if (requestCode == PICK_MODEL) 100_000_000L else 100L
+                val maxBytes = if (requestCode == PICK_MODEL) 1_000_000_000L else 10_000_000L
+                copyUriToFile(uri, target, minBytes, maxBytes, requestCode == PICK_TOKENS)
 
                 releaseRecognizer()
                 runOnUiThread {
@@ -188,21 +185,57 @@ class GigaAmTestActivity : Activity() {
         return null
     }
 
-    private fun copyUriToFile(uri: Uri, target: File) {
+    private fun copyUriToFile(
+        uri: Uri,
+        target: File,
+        minBytes: Long,
+        maxBytes: Long,
+        validateText: Boolean
+    ) {
         target.parentFile?.mkdirs()
         val temporary = File(target.parentFile, target.name + ".part")
+        temporary.delete()
         try {
             val input = contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("Android не смог открыть выбранный файл")
+            var copied = 0L
             input.use { source ->
-                FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) }
+                FileOutputStream(temporary).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        copied += count
+                        require(copied <= maxBytes) {
+                            "Файл слишком большой. Максимальный размер: ${maxBytes / 1_000_000} МБ."
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                }
             }
-            if (target.exists() && !target.delete()) {
-                throw IllegalStateException("Не удалось заменить старый файл ${target.name}")
+
+            require(copied >= minBytes) {
+                if (validateText) "Файл tokens.txt пустой или неполный."
+                else "Модель слишком маленькая. Проверь, что выбран model.int8.onnx (~242 МБ)."
             }
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
+            if (validateText) {
+                val text = temporary.readText(Charsets.UTF_8)
+                require(text.isNotBlank() && '\\u0000' !in text && text.lineSequence().count() >= 2) {
+                    "Файл tokens.txt не похож на текстовый словарь модели."
+                }
+            }
+
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (e: Exception) {
             temporary.delete()
