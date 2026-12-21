@@ -74,23 +74,6 @@ object OpenRouterQuota {
     }
 
     /** Refunds a reservation on failure/cancellation without touching a newer day or minute. */
-    @Synchronized
-    fun release(context: Context, reservation: AiQuotaDecision?) {
-        if (reservation?.allowed != true) return
-        val day = reservation.reservationDay ?: return
-        val minute = reservation.reservationMinute ?: return
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val currentDay = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val editor = prefs.edit()
-        if (prefs.getString("day", "") == day && currentDay == day) {
-            editor.putInt("used_today", (prefs.getInt("used_today", 0) - 1).coerceAtLeast(0))
-        }
-        if (prefs.getLong("minute_bucket", -1L) == minute && System.currentTimeMillis() / 60_000L == minute) {
-            editor.putInt("used_minute", (prefs.getInt("used_minute", 0) - 1).coerceAtLeast(0))
-        }
-        editor.commit()
-    }
-
     fun status(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
