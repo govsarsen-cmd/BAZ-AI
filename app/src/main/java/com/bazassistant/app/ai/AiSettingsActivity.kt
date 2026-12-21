@@ -31,6 +31,7 @@ class AiSettingsActivity : Activity() {
     private lateinit var bezmezhauDnsCheckBox: CheckBox
     private lateinit var geminiGoogleSearchCheckBox: CheckBox
     private var testCall: Call? = null
+    private var testGeneration = 0L
     private var updatingModels = false
     private var selectedProvider: AiProvider = AiProvider.GROQ
 
@@ -152,6 +153,7 @@ class AiSettingsActivity : Activity() {
         }, params(8))
 
         root.addView(makeButton("УДАЛИТЬ ДАННЫЕ ЭТОГО ПРОВАЙДЕРА") {
+            testGeneration++
             testCall?.cancel()
             testCall = null
             credentialStore.clear(selectedProvider)
@@ -177,6 +179,7 @@ class AiSettingsActivity : Activity() {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val provider = AiProvider.values().getOrElse(position) { AiProvider.GROQ }
                 if (provider == selectedProvider) return
+                testGeneration++
                 testCall?.cancel()
                 testCall = null
                 selectedProvider = provider
@@ -256,25 +259,32 @@ class AiSettingsActivity : Activity() {
     }
 
     private fun testConnection() {
-        val credentials = credentialStore.read(selectedProvider)
+        val targetProvider = selectedProvider
+        val credentials = credentialStore.read(targetProvider)
         if (credentials == null) {
-            status.text = "Сначала сохрани API-ключ ${selectedProvider.displayName}."
+            status.text = "Сначала сохрани API-ключ \${targetProvider.displayName}."
             return
         }
         val selection = AiProviderSettings.selection(this)
+        if (selection.provider != targetProvider) {
+            status.text = "Провайдер изменился. Повтори проверку."
+            return
+        }
         val quota = OpenRouterQuota.reserve(this)
         if (!quota.allowed) {
             status.text = quota.message
             return
         }
+
         testCall?.cancel()
-        val answer = StringBuilder()
-        val searchEnabled = selectedProvider == AiProvider.GEMINI &&
+        val currentTestGeneration = ++testGeneration
+        val answer = StringBuffer()
+        val searchEnabled = targetProvider == AiProvider.GEMINI &&
             AiProviderSettings.isGeminiGoogleSearchEnabled(this)
-        status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday} запросов сегодня…"
+        status.text = "Проверяю \${targetProvider.displayName} · \${quota.usedToday} запросов сегодня…"
         testCall = try {
             client.stream(
-                provider = selectedProvider,
+                provider = targetProvider,
                 model = selection.model,
                 credentials = credentials,
                 history = emptyList(),
@@ -286,7 +296,12 @@ class AiSettingsActivity : Activity() {
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
                         answer.append(text)
-                        runOnUiThread { if (!isFinishing && !isDestroyed) status.text = answer.toString() }
+                        val snapshot = answer.toString()
+                        runOnUiThread {
+                            if (isCurrentTest(currentTestGeneration, targetProvider)) {
+                                status.text = snapshot
+                            }
+                        }
                     }
 
                     override fun onGrounding(
@@ -294,35 +309,45 @@ class AiSettingsActivity : Activity() {
                         searchQueries: List<String>,
                         searchSuggestionsHtml: String?
                     ) {
+                        val snapshot = answer.toString()
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                status.text = "Google Search: найдено запросов ${searchQueries.size}, источников ${sources.size}.\n" + answer.toString()
+                            if (isCurrentTest(currentTestGeneration, targetProvider)) {
+                                status.text = "Google Search: найдено запросов \${searchQueries.size}, источников \${sources.size}.\n\$snapshot"
                             }
                         }
                     }
 
                     override fun onComplete() {
+                        val completedAnswer = answer.toString().trim()
                         runOnUiThread {
-                            if (isFinishing || isDestroyed) return@runOnUiThread
-                            status.text = "Подключение ${selectedProvider.displayName} работает. Ответ: ${answer.toString().trim()}\n${if (searchEnabled) "Google Search был включён для этой проверки." else "Google Search не использовался."}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
+                            if (!isCurrentTest(currentTestGeneration, targetProvider)) return@runOnUiThread
+                            status.text = "Подключение \${targetProvider.displayName} работает. Ответ: \$completedAnswer\n\${if (searchEnabled) "Google Search был включён для этой проверки." else "Google Search не использовался."}\n\${OpenRouterQuota.status(this@AiSettingsActivity)}"
                             testCall = null
                         }
                     }
 
                     override fun onError(message: String) {
                         runOnUiThread {
-                            if (isFinishing || isDestroyed) return@runOnUiThread
-                            status.text = "$message\nАвтоматический повтор не выполнялся."
+                            if (!isCurrentTest(currentTestGeneration, targetProvider)) return@runOnUiThread
+                            status.text = "\$message\nАвтоматический повтор не выполнялся."
                             testCall = null
                         }
                     }
                 }
             )
         } catch (error: Exception) {
-            status.text = error.message ?: "Не удалось начать проверку подключения."
+            if (isCurrentTest(currentTestGeneration, targetProvider)) {
+                status.text = error.message ?: "Не удалось начать проверку подключения."
+            }
             null
         }
     }
+
+    private fun isCurrentTest(generation: Long, provider: AiProvider): Boolean =
+        generation == testGeneration &&
+            selectedProvider == provider &&
+            !isFinishing &&
+            !isDestroyed
 
     private fun updateCredentialStatus() {
         val saved = credentialStore.read(selectedProvider) != null
@@ -334,6 +359,7 @@ class AiSettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        testGeneration++
         testCall?.cancel()
         client.shutdown()
         super.onDestroy()
