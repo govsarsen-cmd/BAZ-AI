@@ -90,6 +90,9 @@ class MicTestService : Service() {
 
     private fun startCaptureIfNeeded() {
         if (isCapturing) return
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Нет разрешения на запись аудио.")
+        }
 
         val minBufferBytes = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
