@@ -34,7 +34,11 @@ internal object AiRequestPolicy {
     fun sanitizeHistory(history: List<AiChatMessage>): List<AiChatMessage> {
         val eligible = history.asSequence()
             .filter { it.role == "user" || it.role == "assistant" }
-            .filter { it.content.isNotBlank() && !AiPrivacy.looksSensitive(it.content) }
+            .filter {
+                it.content.isNotBlank() &&
+                    it.content.length <= MAX_HISTORY_MESSAGE_CHARS * 4 &&
+                    !AiPrivacy.looksSensitive(it.content)
+            }
             .toList()
             .takeLast(MAX_HISTORY_MESSAGES)
 
@@ -70,7 +74,7 @@ interface AiProviderStreamListener {
  */
 class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
-    private val executor = Executors.newCachedThreadPool()
+    private val executor = Executors.newFixedThreadPool(2)
 
     private fun baseHttpBuilder() = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
