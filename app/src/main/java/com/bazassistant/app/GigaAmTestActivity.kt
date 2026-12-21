@@ -58,7 +58,6 @@ class GigaAmTestActivity : Activity() {
     private lateinit var recordButton: Button
     private lateinit var recognizeButton: Button
 
-    @Volatile
     @Volatile private var isRecording = false
     @Volatile private var isRecognizing = false
     @Volatile private var isInstallingFiles = false
@@ -140,13 +139,13 @@ class GigaAmTestActivity : Activity() {
         if (resultCode != RESULT_OK) return
         if (isFinishing || isDestroyed) return
         val uri = data?.data ?: return
-        recognitionGeneration.incrementAndGet()
-        isInstallingFiles = true
         val target = when (requestCode) {
             PICK_MODEL -> modelFile
             PICK_TOKENS -> tokensFile
             else -> return
         }
+        recognitionGeneration.incrementAndGet()
+        isInstallingFiles = true
 
         statusText.text = "Копирую файл в приватную папку BAZ…"
         recordButton.isEnabled = false
