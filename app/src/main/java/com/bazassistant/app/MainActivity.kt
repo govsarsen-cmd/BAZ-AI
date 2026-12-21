@@ -58,10 +58,10 @@ class MainActivity : Activity() {
         }
 
         root.addView(text("BAZ", 34f, Color.WHITE, bold = true))
-        root.addView(text("Этап 6 · Локальные команды и облачный ИИ", 17f, Color.rgb(183, 199, 222), bold = true).withTop(4))
+        root.addView(text("Этап 5 · Локальные команды и голосовой ответ", 17f, Color.rgb(183, 199, 222), bold = true).withTop(4))
         root.addView(text(
-            "BAZ сначала распознаёт команды локально и выполняет только разрешённые действия. " +
-                "Для сложных вопросов доступен отдельный облачный ИИ с явным согласием на передачу текста.",
+            "BAZ распознаёт команды локально и выполняет только разрешённые действия. " +
+                "Голосовой цикл Stage 5 работает офлайн; диагностический тест микрофона сохранён ниже.",
             14f,
             Color.rgb(210, 218, 231)
         ).withTop(16))
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
                 }
                 .show()
         }.withTop(10))
-        root.addView(makeButton("ГОЛОСОВОЙ РЕЖИМ · STAGE 6", Color.rgb(32, 132, 108)) {
+        root.addView(makeButton("ГОЛОСОВОЙ РЕЖИМ · STAGE 5", Color.rgb(32, 132, 108)) {
             startActivity(Intent(this, VoiceLoopActivity::class.java))
         }.withTop(14))
         root.addView(makeButton("ТЕСТ РАСПОЗНАВАНИЯ GIGAAM-v4", Color.rgb(32, 132, 108)) {
