@@ -42,14 +42,26 @@ import java.util.concurrent.atomic.AtomicReference
 class GeminiLiveActivity : ComponentActivity() {
     private var credentials: AiProviderCredentials? = null
 
-    private val http by lazy {
+    @Volatile private var http: OkHttpClient? = null
+    @Volatile private var configuredDnsEnabled: Boolean? = null
+
+    @Synchronized
+    private fun getHttpClient(): OkHttpClient {
+        val dnsEnabled = AiProviderSettings.isBezmezhauDnsEnabled(this)
+        val current = http
+        if (current != null && configuredDnsEnabled == dnsEnabled) return current
+
+        // This screen disconnects Live before settings are opened. Evict idle sockets;
+        // the next Live session gets the currently selected DNS resolver.
+        current?.connectionPool?.evictAll()
+
         val builder = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
 
-        if (AiProviderSettings.isBezmezhauDnsEnabled(this)) {
+        if (dnsEnabled) {
             val bootstrapClient = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -62,7 +74,11 @@ class GeminiLiveActivity : ComponentActivity() {
                 .build()
             builder.dns(doh)
         }
-        builder.build()
+
+        return builder.build().also {
+            configuredDnsEnabled = dnsEnabled
+            http = it
+        }
     }
 
     private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -214,7 +230,7 @@ class GeminiLiveActivity : ComponentActivity() {
             return
         }
 
-        val newSocket = http.newWebSocket(request, object : WebSocketListener() {
+        val newSocket = getHttpClient().newWebSocket(request, object : WebSocketListener() {
             private fun isCurrent(webSocket: WebSocket): Boolean =
                 sessionGeneration.get() == sessionId && socket === webSocket
 
@@ -564,8 +580,10 @@ class GeminiLiveActivity : ComponentActivity() {
 
     override fun onDestroy() {
         disconnectLive("Gemini Live остановлен.")
-        http.dispatcher.cancelAll()
-        http.connectionPool.evictAll()
+        http?.dispatcher?.cancelAll()
+        http?.connectionPool?.evictAll()
+        http = null
+        configuredDnsEnabled = null
         audioExecutor.shutdownNow()
         playbackExecutor.shutdownNow()
         super.onDestroy()
