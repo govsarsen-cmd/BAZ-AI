@@ -611,6 +611,7 @@ class AiProviderClient(context: Context? = null) {
 
 
     fun shutdown() {
+        executor.shutdownNow()
         closeHttpDelegate(systemHttpDelegate)
         closeHttpDelegate(dohHttpDelegate)
         closeHttpDelegate(dnsBootstrapDelegate)
