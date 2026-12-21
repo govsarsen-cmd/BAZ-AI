@@ -103,13 +103,25 @@ fun BazModelInstallScreen(
     }
 
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L, 2_000_000_000L) { ok, message -> modelReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L, 2_000_000_000L) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/model.int8.onnx")
+            modelReady = file.isFile && file.length() in 100_000_001L..2_000_000_000L
+            status = message
+        }
     }
     val tokensPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "tokens.txt", 100L, 20_000_000L) { ok, message -> tokensReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "tokens.txt", 100L, 20_000_000L) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/tokens.txt")
+            tokensReady = file.isFile && file.length() in 100L..20_000_000L
+            status = message
+        }
     }
     val vadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L, 5_000_000L) { ok, message -> vadReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L, 5_000_000L) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/silero_vad.int8.onnx")
+            vadReady = file.isFile && file.length() in 50_000L..5_000_000L
+            status = message
+        }
     }
 
     Column(
