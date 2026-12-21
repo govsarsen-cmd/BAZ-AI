@@ -800,6 +800,23 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Сначала дождись ответа или отмени текущий запрос.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (query.length > AiRequestPolicy.MAX_USER_MESSAGE_CHARS) {
+            val conversation = ensureActiveConversation()
+            if (!appendUser) {
+                val index = conversation.messages.indexOfLast { it.role == "user" && it.content == query }
+                if (index >= 0) {
+                    conversation.messages[index] = BazChatMessage(
+                        "user",
+                        "[Сообщение скрыто: превышен допустимый размер]"
+                    )
+                }
+            }
+            addAssistantMessage(
+                conversation,
+                "Сообщение слишком длинное. Максимум — ${AiRequestPolicy.MAX_USER_MESSAGE_CHARS} символов; исходный текст не сохранён и не отправлен."
+            )
+            return
+        }
 
         // Never persist a message that matches a known secret/PII pattern. The cloud
         // privacy filter is best-effort, so keep a neutral placeholder in local history.
