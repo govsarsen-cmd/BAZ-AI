@@ -25,4 +25,16 @@ internal object GeminiLiveProtocol {
             .build()
             .toString()
     }
+
+    /** Redact both the literal key and the percent-encoded query parameter form. */
+    fun redactApiKey(value: String, apiKey: String): String {
+        if (apiKey.isBlank()) return value
+        val encoded = runCatching { websocketUrl(apiKey).substringAfter("?key=") }
+            .getOrDefault("")
+        var redacted = value.replace(apiKey, "[API-ключ скрыт]")
+        if (encoded.isNotBlank() && encoded != apiKey) {
+            redacted = redacted.replace(encoded, "[API-ключ скрыт]")
+        }
+        return redacted
+    }
 }
