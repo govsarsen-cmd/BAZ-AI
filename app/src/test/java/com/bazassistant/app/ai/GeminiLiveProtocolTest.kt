@@ -8,8 +8,8 @@ import org.junit.Test
 
 class GeminiLiveProtocolTest {
     @Test
-    fun usesGenerallyAvailableGeminiLiveModel() {
-        assertEquals("models/gemini-3.8-live", GeminiLiveProtocol.MODEL)
+    fun usesCurrentlyRecommendedGeminiLiveModel() {
+        assertEquals("models/gemini-live-1", GeminiLiveProtocol.MODEL)
     }
 
     @Test
