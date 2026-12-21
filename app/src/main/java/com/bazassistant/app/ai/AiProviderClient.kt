@@ -274,10 +274,10 @@ class AiProviderClient(context: Context? = null) {
             402 -> "$name требует оплату или доступный баланс (HTTP 402). $details"
             429 -> {
                 val wait = retryAfter?.takeIf { it.isNotBlank() }
-                if (wait != null) "$name ограничил частоту запросов (HTTP 429). Retry-After: $wait. Автоповтора не будет."
-                else "$name ограничил частоту запросов (HTTP 429). Подожди и повтори вручную."
+                val retryHint = if (wait != null) "Retry-After: $wait." else "Подожди и повтори вручную."
+                "$name ограничил частоту запросов (HTTP 429). $retryHint Причина: $details Автоматический повтор отключён."
             }
-            in 500..599 -> "$name временно недоступен (HTTP $code). Автоматический повтор отключён."
+            in 500..599 -> "$name временно недоступен (HTTP $code). Причина от сервера: $details Автоматический повтор отключён."
             else -> "$name вернул HTTP $code. $details"
         }
     }
