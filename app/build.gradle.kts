@@ -70,7 +70,7 @@ val downloadEmotionSounds by tasks.registering {
     }
 }
 
-android.sourceSets.getByName("main").res.srcDir(emotionSoundResources)
+android.sourceSets.getByName("main").res.srcDir(emotionSoundResources.get().asFile)
 tasks.named("preBuild").configure {
     dependsOn(downloadEmotionSounds)
 }
