@@ -107,6 +107,12 @@ class AiSettingsActivity : Activity() {
             isChecked = AiProviderSettings.isBezmezhauDnsEnabled(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 AiProviderSettings.setBezmezhauDnsEnabled(this@AiSettingsActivity, checked)
+                // AiProviderClient snapshots the DNS choice when its OkHttp client is first
+                // created. Recreate it so the very next test request uses the new setting.
+                testCall?.cancel()
+                testCall = null
+                client.shutdown()
+                client = AiProviderClient(this@AiSettingsActivity)
                 status.text = if (checked) {
                     "Bezmezhau DNS включён для новых сетевых запросов БАЗ."
                 } else {
