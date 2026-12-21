@@ -218,6 +218,14 @@ class LocalCommandEngine(context: Context) {
         if (!customCommandExecution.get()) {
             val custom = customVoiceCommandStore.findMatching(text)
             if (custom != null) {
+                val invalidStep = custom.steps.firstOrNull { !isAllowedCustomAction(it) }
+                if (invalidStep != null) {
+                    return outcome(
+                        true,
+                        "Сохранённая команда содержит недопустимое действие и не будет выполнена.",
+                        "В этой сохранённой команде есть действие, которое больше не разрешено."
+                    )
+                }
                 customCommandExecution.set(true)
                 try {
                     val results = custom.steps.map { step -> execute(step) }
@@ -729,15 +737,7 @@ class LocalCommandEngine(context: Context) {
     }
 
     private fun addRoutineStep(name: String, command: String): CommandOutcome {
-        val matched = intentCatalog?.match(command)
-        val allowed = setOf(
-            "TIMER_START", "TORCH_ON", "TORCH_OFF", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_SET",
-            "APP_LAUNCH", "OPEN_SETTINGS", "OPEN_WIFI_SETTINGS", "OPEN_BLUETOOTH_SETTINGS",
-            "OPEN_DISPLAY_SETTINGS", "OPEN_BATTERY_SETTINGS", "BATTERY_STATUS", "STORAGE_STATUS",
-            "DEVICE_INFO", "DATE_TODAY", "TIME_NOW", "DATE_ADD_DAYS", "WEEKDAY_QUERY",
-            "CALCULATE", "RANDOM_NUMBER"
-        )
-        if (matched == null || matched.definition.handler !in allowed) {
+        if (!isAllowedCustomAction(command)) {
             return outcome(true, "Эта команда пока не разрешена внутри сценариев. Добавляй только поддерживаемые локальные действия.",
                 "Эту команду нельзя добавить в сценарий. Выбери обычную локальную команду БАЗ.")
         }
@@ -768,6 +768,13 @@ class LocalCommandEngine(context: Context) {
         val routine = routineStore.find(name)
             ?: return outcome(true, "Сценарий «$name» не найден.", "Не нашёл сценарий $name.")
         if (routine.steps.isEmpty()) return outcome(true, "Сценарий пустой. Сначала добавь команды.", "Сценарий пустой. Сначала добавь в него команды.")
+        if (routine.steps.any { !isAllowedCustomAction(it) }) {
+            return outcome(
+                true,
+                "Сценарий содержит действие, которое больше не разрешено. Ничего не выполнено.",
+                "В сценарии есть недопустимое действие. Я не стал его запускать."
+            )
+        }
         val results = routine.steps.map { command -> execute(command) }
         val completed = results.count { it.handled }
         val summary = results.mapIndexed { index, result -> "${index + 1}: ${result.displayText}" }.joinToString("; ")
