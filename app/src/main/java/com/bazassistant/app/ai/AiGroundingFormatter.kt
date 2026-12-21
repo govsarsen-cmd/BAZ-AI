@@ -27,7 +27,7 @@ object AiGroundingFormatter {
             .distinctBy { it.url }
             .take(8)
         val safeQueries = searchQueries
-            .map { it.replace("\\n", " ").replace("\\r", " ").trim().take(200) }
+            .map { it.replace('\n', ' ').replace('\r', ' ').trim().take(200) }
             .filter(String::isNotEmpty)
             .distinct()
             .take(4)
@@ -50,7 +50,7 @@ object AiGroundingFormatter {
                 append("\n\n**Источники:**")
                 safeSources.forEach { source ->
                     append("\n- ")
-                    append(source.title.ifBlank { source.url }.replace("\n", " ").take(180))
+                    append(source.title.ifBlank { source.url }.replace('\n', ' ').replace('\r', ' ').replace("*", "").take(180))
                     append(" — ")
                     append(source.url)
                 }
