@@ -827,6 +827,7 @@ class VoiceLoopActivity : Activity() {
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
         activeAiCall?.cancel()
+        commandEngine.shutdown()
         speechOutput.onSpeakingChanged = null
         speechOutput.onUtteranceRequested = null
         speechOutput.onUtteranceStarted = null
