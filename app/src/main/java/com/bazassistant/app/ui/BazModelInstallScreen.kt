@@ -1,5 +1,6 @@
 package com.bazassistant.app.ui
 
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,14 @@ fun BazModelInstallScreen(
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Выбери три файла модели. Они будут скопированы во внутреннюю память приложения.") }
 
+    fun queryDisplayName(uri: android.net.Uri): String? =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            }
+        }
+
     fun copyToTarget(uri: android.net.Uri, targetName: String, minBytes: Long, onResult: (Boolean, String) -> Unit) {
         scope.launch {
             busy = true
@@ -40,6 +49,12 @@ fun BazModelInstallScreen(
                     val target = File(directory, targetName)
                     val temporary = File(directory, "$targetName.installing")
                     temporary.delete()
+
+                    val displayName = queryDisplayName(uri).orEmpty()
+                    val expectedExtension = if (targetName == "tokens.txt") ".txt" else ".onnx"
+                    require(displayName.isBlank() || displayName.endsWith(expectedExtension, ignoreCase = true)) {
+                        "Выбран файл «$displayName». Нужен файл с расширением $expectedExtension."
+                    }
 
                     val maximumBytes = when (targetName) {
                         "model.int8.onnx" -> 1_000_000_000L
@@ -102,13 +117,25 @@ fun BazModelInstallScreen(
     }
 
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L) { ok, message -> modelReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/model.int8.onnx")
+            modelReady = file.isFile && file.length() > 100_000_000L
+            status = message
+        }
     }
     val tokensPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "tokens.txt", 100L) { ok, message -> tokensReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "tokens.txt", 100L) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/tokens.txt")
+            tokensReady = file.isFile && file.length() >= 100L
+            status = message
+        }
     }
     val vadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L) { ok, message -> vadReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/silero_vad.int8.onnx")
+            vadReady = file.isFile && file.length() in 50_000L..2_000_000L
+            status = message
+        }
     }
 
     Column(
