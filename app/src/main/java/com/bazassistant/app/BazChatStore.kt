@@ -59,13 +59,14 @@ object BazChatStore {
         val array = JSONArray()
         conversations.sortedByDescending { it.updatedAt }.take(20).forEach { conversation ->
             val messages = JSONArray()
-            conversation.messages.takeLast(60).forEach { message ->
+            val recentMessages = conversation.messages.takeLast(60)
+            recentMessages.forEachIndexed { messageIndex, message ->
                 messages.put(
                     JSONObject()
                         .put("role", message.role)
                         .put("content", message.content)
                         .put("timestamp", message.timestamp)
-                        .put("searchSuggestionsHtml", message.searchSuggestionsHtml.orEmpty())
+                        .put("searchSuggestionsHtml", if (messageIndex == recentMessages.lastIndex) message.searchSuggestionsHtml.orEmpty() else "")
                 )
             }
             array.put(
