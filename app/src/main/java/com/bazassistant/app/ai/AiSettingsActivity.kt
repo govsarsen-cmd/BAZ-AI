@@ -100,6 +100,10 @@ class AiSettingsActivity : Activity() {
             }
         }
         root.addView(cloudConsent, params(12))
+        root.addView(text(
+            "Автоматический фильтр распознаёт известные шаблоны секретов и чувствительных данных, но не может гарантированно выявить всё. Не отправляй пароли, API-ключи, платёжные данные и другие личные сведения.",
+            11f, false, 4
+        ))
 
         root.addView(text("Сетевое подключение", 18f, true, 18))
         bezmezhauDnsCheckBox = CheckBox(this).apply {
