@@ -27,6 +27,8 @@ class MusicPlaybackService : Service() {
     private val queue = mutableListOf<Uri>()
     private var index = 0
     private var playbackGeneration = 0L
+    private var playWhenPrepared = true
+    private var playerPrepared = false
 
     override fun onCreate() {
         super.onCreate()
@@ -84,6 +86,8 @@ class MusicPlaybackService : Service() {
         }
 
         releasePlayer()
+        playWhenPrepared = true
+        playerPrepared = false
         val generation = playbackGeneration
         try {
             startForeground(NOTIFICATION_ID, notification("Загрузка трека", false))
@@ -100,12 +104,27 @@ class MusicPlaybackService : Service() {
                         runCatching { prepared.release() }
                         return@setOnPreparedListener
                     }
-                    prepared.start()
-                    session?.setMetadata(android.media.MediaMetadata.Builder()
-                        .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, uri.lastPathSegment ?: "Локальный трек")
-                        .build())
-                    publishState(PlaybackState.STATE_PLAYING)
-                    updateNotification(true)
+                    playerPrepared = true
+                    if (playWhenPrepared) {
+                        try {
+                            prepared.start()
+                        } catch (error: Exception) {
+                            Log.e(TAG, "Unable to start prepared audio", error)
+                            releasePlayer()
+                            publishState(PlaybackState.STATE_ERROR)
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                            return@setOnPreparedListener
+                        }
+                        session?.setMetadata(android.media.MediaMetadata.Builder()
+                            .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, uri.lastPathSegment ?: "Локальный трек")
+                            .build())
+                        publishState(PlaybackState.STATE_PLAYING)
+                        updateNotification(true)
+                    } else {
+                        publishState(PlaybackState.STATE_PAUSED)
+                        updateNotification(false)
+                    }
                 }
                 setOnCompletionListener { completed ->
                     if (generation == playbackGeneration && player === completed) next()
@@ -133,18 +152,23 @@ class MusicPlaybackService : Service() {
     }
 
     private fun resume() {
+        playWhenPrepared = true
         val current = player
         if (current == null) {
             playCurrent()
             return
         }
-        runCatching { current.start() }
-        publishState(PlaybackState.STATE_PLAYING)
-        updateNotification(true)
+        if (playerPrepared) {
+            runCatching { current.start() }
+            publishState(PlaybackState.STATE_PLAYING)
+            updateNotification(true)
+        }
+        // If prepareAsync() is still running, onPrepared will observe playWhenPrepared.
     }
 
     private fun pause() {
-        runCatching { player?.pause() }
+        playWhenPrepared = false
+        if (playerPrepared) runCatching { player?.pause() }
         publishState(PlaybackState.STATE_PAUSED)
         updateNotification(false)
     }
@@ -219,6 +243,8 @@ class MusicPlaybackService : Service() {
 
     private fun releasePlayer() {
         playbackGeneration += 1
+        playWhenPrepared = false
+        playerPrepared = false
         val current = player
         player = null
         runCatching { current?.stop() }
