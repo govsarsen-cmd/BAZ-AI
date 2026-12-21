@@ -833,6 +833,7 @@ class VoiceLoopActivity : Activity() {
         aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()
+        commandEngine.close()
 
         super.onDestroy()
     }
