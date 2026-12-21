@@ -8,6 +8,11 @@ import org.junit.Test
 
 class GeminiLiveProtocolTest {
     @Test
+    fun usesCurrentlyRecommendedGeminiLiveModel() {
+        assertEquals("models/gemini-live-1", GeminiLiveProtocol.MODEL)
+    }
+
+    @Test
     fun websocketUsesGoogleLiveEndpointAndQueryParameterAuthentication() {
         val key = "test+key/with?reserved=chars"
         val url = GeminiLiveProtocol.websocketUrl(key).toHttpUrl()
