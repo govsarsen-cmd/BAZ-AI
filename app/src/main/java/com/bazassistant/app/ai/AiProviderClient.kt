@@ -351,7 +351,7 @@ class AiProviderClient(context: Context? = null) {
                             val detail = errorObject?.optString("message")
                                 ?.takeIf { it.isNotBlank() }
                                 ?: "Google Gemini сообщил об ошибке поискового запроса."
-                            throw IOException("Google Gemini: \${redact(detail, credentials.apiKey)}")
+                            throw IOException("Google Gemini: ${redact(detail, credentials.apiKey)}")
                         }
 
                         val step = json.optJSONObject("step")
