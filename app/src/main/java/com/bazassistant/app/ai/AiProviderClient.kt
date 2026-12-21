@@ -311,7 +311,7 @@ class AiProviderClient(context: Context? = null) {
             .put("store", true)
 
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/interactions")
+            .url(GeminiInteractionsProtocol.streamingUrl())
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .header("Api-Revision", "2026-05-20")
