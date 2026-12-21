@@ -11,6 +11,13 @@ data class AiGroundingSource(
     val snippet: String = ""
 )
 
+/** Parsed grounding metadata returned with a completed Gemini Interaction. */
+data class AiGroundingMetadata(
+    val sources: List<AiGroundingSource> = emptyList(),
+    val searchQueries: List<String> = emptyList(),
+    val searchSuggestionsHtml: String? = null
+)
+
 /** Formats verified Google Search metadata as visible, tappable links in the chat transcript. */
 object AiGroundingFormatter {
     fun appendToAnswer(
