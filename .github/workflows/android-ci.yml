@@ -54,6 +54,9 @@ jobs:
       - name: Compile debug Kotlin
         run: ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin
 
+      - name: Run Android lint
+        run: ./gradlew --no-daemon --stacktrace :app:lintDebug
+
       - name: Assemble debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
