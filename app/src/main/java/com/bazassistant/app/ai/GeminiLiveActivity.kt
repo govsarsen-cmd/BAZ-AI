@@ -42,27 +42,39 @@ import java.util.concurrent.atomic.AtomicReference
 class GeminiLiveActivity : ComponentActivity() {
     private var credentials: AiProviderCredentials? = null
 
-    private val http by lazy {
-        val builder = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(false)
+    private fun liveHttpBuilder() = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(false)
 
-        if (AiProviderSettings.isBezmezhauDnsEnabled(this)) {
-            val bootstrapClient = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(20, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
-                .build()
-            val doh = DnsOverHttps.Builder()
-                .client(bootstrapClient)
-                .url("https://dns.bezmezhau.com/dns-query".toHttpUrl())
-                .build()
-            builder.dns(doh)
-        }
-        builder.build()
+    private val systemHttpDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        liveHttpBuilder().build()
     }
+
+    private val dnsBootstrapDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private val dohHttpDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val doh = DnsOverHttps.Builder()
+            .client(dnsBootstrapDelegate.value)
+            .url("https://dns.bezmezhau.com/dns-query".toHttpUrl())
+            .build()
+        liveHttpBuilder().dns(doh).build()
+    }
+
+    /** Read DNS settings for each newly opened WebSocket session. */
+    private fun currentHttpClient(): OkHttpClient =
+        if (AiProviderSettings.isBezmezhauDnsEnabled(this)) {
+            dohHttpDelegate.value
+        } else {
+            systemHttpDelegate.value
+        }
 
     private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -213,7 +225,7 @@ class GeminiLiveActivity : ComponentActivity() {
             return
         }
 
-        val newSocket = http.newWebSocket(request, object : WebSocketListener() {
+        val newSocket = currentHttpClient().newWebSocket(request, object : WebSocketListener() {
             private fun isCurrent(webSocket: WebSocket): Boolean =
                 sessionGeneration.get() == sessionId && socket === webSocket
 
@@ -595,11 +607,20 @@ class GeminiLiveActivity : ComponentActivity() {
 
     override fun onDestroy() {
         disconnectLive("Gemini Live остановлен.")
-        http.dispatcher.cancelAll()
-        http.connectionPool.evictAll()
+        closeHttpDelegate(systemHttpDelegate)
+        closeHttpDelegate(dohHttpDelegate)
+        closeHttpDelegate(dnsBootstrapDelegate)
         audioExecutor.shutdownNow()
         playbackExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun closeHttpDelegate(delegate: Lazy<OkHttpClient>) {
+        if (!delegate.isInitialized()) return
+        val client = delegate.value
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
+        client.dispatcher.executorService.shutdown()
     }
 
     private fun match(height: Int) = LinearLayout.LayoutParams(-1, height).apply {
