@@ -750,10 +750,13 @@ class VoiceLoopActivity : Activity() {
         }
     }
 
-    private fun requestAiAnswer(userText: String) {
-        activeAiCall?.cancel()
-        activeAiCall = null
-        if (!::cancelAiButton.isInitialized) return
+    private fun requestAiAnswer(userText: String, requestId: Long) {
+        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+        cancelActiveAiCall()
+        if (!::cancelAiButton.isInitialized) {
+            finishProcessing(requestId)
+            return
+        }
 
         if (AiPrivacy.looksSensitive(userText)) {
             cancelAiButton.visibility = View.GONE
@@ -762,6 +765,7 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Запрос остановлен локальным фильтром приватности."
+            finishProcessing(requestId)
             return
         }
 
@@ -772,6 +776,7 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Передача текста в облако не разрешена."
+            finishProcessing(requestId)
             return
         }
 
@@ -789,6 +794,7 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Нет учётных данных ${provider.displayName}. Открой настройки ИИ."
+            finishProcessing(requestId)
             return
         }
 
@@ -800,10 +806,12 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = quota.message
+            finishProcessing(requestId)
             return
         }
 
         val answer = StringBuilder()
+        val requestFinished = AtomicBoolean(false)
         val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
@@ -811,7 +819,7 @@ class VoiceLoopActivity : Activity() {
 
         PerfMonitor.setRoute("cloud")
         PerfMonitor.mark("ai_request")
-        activeAiCall = try {
+        val call = try {
             aiProviderClient.stream(
                 provider = provider,
                 model = selection.model,
@@ -869,14 +877,17 @@ class VoiceLoopActivity : Activity() {
                 }
             )
         } catch (error: Exception) {
+            requestFinished.set(true)
+            finishProcessing(requestId)
             cancelAiButton.visibility = View.GONE
             val message = error.message ?: "Не удалось запустить запрос к ${provider.displayName}."
             interpretationText.text = message
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Ошибка запроса ${provider.displayName}."
-            null
+            return
         }
+        if (!requestFinished.get()) assignActiveAiCall(requestId, call)
     }
 
     private fun cancelAiRequest() {
