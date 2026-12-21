@@ -28,14 +28,19 @@ object AiGroundingFormatter {
         if (html.isBlank() || html.length > MAX_SUGGESTIONS_LENGTH) return null
 
         var source = html.replace(Regex("""(?is)<!--.*?-->"""), "")
-        // Remove both paired and malformed/unclosed active-content elements.
+        // Remove active content before parsing so text inside scripts or embedded documents
+        // is not displayed as if it were a legitimate suggestion.
         listOf(
             "script", "style", "iframe", "object", "embed", "svg", "math",
             "form", "textarea", "select", "button", "video", "audio",
             "canvas", "template", "noscript"
         ).forEach { tag ->
             source = source.replace(
-                Regex("""(?is)<$tag\b[^>]*>.*?(?:</$tag\s*>|$)"""),
+                Regex("""(?is)<$tag\b[^>]*>.*?</$tag\s*>"""),
+                ""
+            )
+            source = source.replace(
+                Regex("""(?is)<$tag\b[^>]*>.*$"""),
                 ""
             )
         }
@@ -47,9 +52,13 @@ object AiGroundingFormatter {
         var cursor = 0
         var safeAnchorOpen = false
 
+        fun appendText(value: String) {
+            output.append(value.replace("<", "&lt;").replace(">", "&gt;"))
+        }
+
         for (match in tagPattern.findAll(source)) {
             if (output.length >= MAX_SANITIZED_SUGGESTIONS_LENGTH) break
-            output.append(source.substring(cursor, match.range.first))
+            appendText(source.substring(cursor, match.range.first))
             cursor = match.range.last + 1
 
             val closing = match.groupValues[1] == "/"
@@ -65,8 +74,8 @@ object AiGroundingFormatter {
                 }
                 name == "a" -> {
                     val hrefMatch = hrefPattern.find(attributes)
-                    val href = hrefMatch?.let {
-                        it.groupValues.drop(1).firstOrNull(String::isNotEmpty)
+                    val href = hrefMatch?.let { groups ->
+                        groups.groupValues.drop(1).firstOrNull(String::isNotEmpty)
                     }?.replace("&amp;", "&")
                     val safeUrl = href?.let(::safeGoogleSearchUrl)
                     if (safeUrl != null && !safeAnchorOpen) {
@@ -84,7 +93,7 @@ object AiGroundingFormatter {
         }
 
         if (cursor < source.length && output.length < MAX_SANITIZED_SUGGESTIONS_LENGTH) {
-            output.append(source.substring(cursor))
+            appendText(source.substring(cursor))
         }
         if (safeAnchorOpen) output.append("</a>")
         return output.toString().take(MAX_SANITIZED_SUGGESTIONS_LENGTH)
