@@ -398,6 +398,9 @@ class GeminiLiveActivity : ComponentActivity() {
             var localRecorder: AudioRecord? = null
             try {
                 if (!isCurrentSession(sessionId, webSocket) || !setupComplete) return@execute
+                if (ContextCompat.checkSelfPermission(this@GeminiLiveActivity, Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    throw SecurityException("Нет разрешения на запись аудио.")
+                }
                 val minBuffer = AudioRecord.getMinBufferSize(
                     GeminiLiveProtocol.INPUT_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
