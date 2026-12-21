@@ -732,6 +732,14 @@ class AssistantController(
         emotionEffectPlayer.stop()
     }
 
+    fun pauseForBackground() {
+        if (closed) return
+        // This screen is not a microphone foreground service: stop capture, cloud work,
+        // and speech as soon as the Activity leaves the foreground.
+        cancelRequest()
+        emitState("БАЗ приостановлен, пока приложение находится в фоне.")
+    }
+
     fun clearConversation() {
         requestGeneration.incrementAndGet()
         synchronized(historyLock) { aiHistory.clear() }
