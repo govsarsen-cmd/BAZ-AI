@@ -14,6 +14,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 @Composable
 fun BazModelInstallScreen(
@@ -36,17 +39,60 @@ fun BazModelInstallScreen(
                     val directory = File(context.filesDir, "models/gigaam-v4").apply { mkdirs() }
                     val target = File(directory, targetName)
                     val temporary = File(directory, "$targetName.installing")
+                    temporary.delete()
+
+                    val maximumBytes = when (targetName) {
+                        "model.int8.onnx" -> 1_000_000_000L
+                        "tokens.txt" -> 10_000_000L
+                        "silero_vad.int8.onnx" -> 5_000_000L
+                        else -> throw IllegalArgumentException("Неизвестный тип файла модели.")
+                    }
+
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
-                    input.use { source -> FileOutputStream(temporary).use { output -> source.copyTo(output) } }
-                    if (temporary.length() < minBytes) {
-                        temporary.delete()
+                    var copiedBytes = 0L
+                    input.use { source ->
+                        FileOutputStream(temporary).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                copiedBytes += count
+                                if (copiedBytes > maximumBytes) {
+                                    throw IllegalArgumentException("Файл слишком большой. Максимум: 1 ГБ для модели, 10 МБ для токенов и 5 МБ для VAD.")
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.fd.sync()
+                        }
+                    }
+
+                    if (copiedBytes < minBytes) {
                         throw IllegalArgumentException("Файл слишком маленький или выбран не тот файл.")
                     }
-                    if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось заменить старый файл.")
-                    if (!temporary.renameTo(target)) throw IllegalStateException("Не удалось сохранить файл.")
+                    if (targetName == "tokens.txt") {
+                        val tokenText = temporary.readText(Charsets.UTF_8)
+                        if (tokenText.isBlank() || '\\u0000' in tokenText || tokenText.lineSequence().count() < 2) {
+                            throw IllegalArgumentException("Файл tokens.txt не похож на текстовый словарь модели.")
+                        }
+                    }
+
+                    // Replace the previous model atomically where the filesystem supports it.
+                    // A failed copy/validation never deletes the last working model.
+                    try {
+                        Files.move(
+                            temporary.toPath(),
+                            target.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
                     true to "Файл $targetName установлен."
                 } catch (error: Exception) {
+                    File(File(context.filesDir, "models/gigaam-v4"), "$targetName.installing").delete()
                     false to (error.message ?: "Ошибка копирования")
                 }
             }
