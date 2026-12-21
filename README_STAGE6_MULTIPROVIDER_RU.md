@@ -46,10 +46,13 @@ The model list in `AiProvider.kt` is a curated starting list, not a live catalog
 
 ## Build and verification
 
-Run from the project root on Windows:
+Run locally from the project root on Windows:
 
 ```powershell
+.\gradlew.bat testDebugUnitTest
 .\gradlew.bat assembleDebug
 ```
 
-The ZIP supplied for this patch did not contain `gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties` or `gradle/wrapper/gradle-wrapper.jar`. Restore these files from the working project before building. The patch can be applied to the source files in the supplied ZIP, but an Android build could not be run against the incomplete Gradle wrapper/catalog in that ZIP.
+GitHub Actions runs the same unit-test and debug-APK build steps for pushes and pull requests. The current unit tests cover provider model configuration and the local sensitive-text filter. They do not replace device testing of microphone capture, VAD, GigaAM, Android Keystore, TTS, or live provider endpoints.
+
+AI quota reservations are refunded when a request fails or is cancelled before completion. Successful requests remain counted. Changes are developed on `audit/fix-baz-ai-2026-12-21`; the default `main` branch remains unchanged until the branch is reviewed and CI passes.
