@@ -28,26 +28,73 @@ fun BazModelInstallScreen(
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Выбери три файла модели. Они будут скопированы во внутреннюю память приложения.") }
 
-    fun copyToTarget(uri: android.net.Uri, targetName: String, minBytes: Long, onResult: (Boolean, String) -> Unit) {
+    fun copyToTarget(
+        uri: android.net.Uri,
+        targetName: String,
+        minBytes: Long,
+        maxBytes: Long,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (busy) return
+        busy = true
         scope.launch {
-            busy = true
             val result = withContext(Dispatchers.IO) {
+                val directory = File(context.filesDir, "models/gigaam-v4").apply { mkdirs() }
+                val target = File(directory, targetName)
+                val temporary = File(directory, "$targetName.installing")
+                val backup = File(directory, "$targetName.previous")
                 try {
-                    val directory = File(context.filesDir, "models/gigaam-v4").apply { mkdirs() }
-                    val target = File(directory, targetName)
-                    val temporary = File(directory, "$targetName.installing")
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
-                    input.use { source -> FileOutputStream(temporary).use { output -> source.copyTo(output) } }
-                    if (temporary.length() < minBytes) {
-                        temporary.delete()
-                        throw IllegalArgumentException("Файл слишком маленький или выбран не тот файл.")
+                    // Recover the previous good file if the process was interrupted mid-replace.
+                    if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
+                        throw IllegalStateException("Не удалось восстановить предыдущий файл $targetName.")
                     }
-                    if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось заменить старый файл.")
-                    if (!temporary.renameTo(target)) throw IllegalStateException("Не удалось сохранить файл.")
+
+                    context.contentResolver.openInputStream(uri)?.use { source ->
+                        FileOutputStream(temporary).use { output ->
+                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            var total = 0L
+                            while (true) {
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                total += count
+                                if (total > maxBytes) {
+                                    throw IllegalArgumentException("Файл $targetName превышает допустимый размер.")
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.fd.sync()
+                        }
+                    } ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
+
+                    val fileSize = temporary.length()
+                    if (fileSize < minBytes || fileSize > maxBytes) {
+                        throw IllegalArgumentException("Размер файла $targetName не подходит.")
+                    }
+
+                    // Keep the installed version until the replacement file is fully copied
+                    // and validated. Restore it if the final rename fails.
+                    if (backup.exists() && !backup.delete()) {
+                        throw IllegalStateException("Не удалось очистить резервную копию $targetName.")
+                    }
+                    val hadPrevious = target.exists()
+                    if (hadPrevious && !target.renameTo(backup)) {
+                        throw IllegalStateException("Не удалось сохранить предыдущую версию $targetName.")
+                    }
+                    if (!temporary.renameTo(target)) {
+                        val restored = !hadPrevious || backup.renameTo(target)
+                        throw IllegalStateException(
+                            if (restored) "Не удалось сохранить новый файл $targetName. Старая версия восстановлена."
+                            else "Не удалось сохранить новый файл и восстановить резервную копию $targetName."
+                        )
+                    }
+                    if (backup.exists()) backup.delete()
                     true to "Файл $targetName установлен."
                 } catch (error: Exception) {
+                    temporary.delete()
                     false to (error.message ?: "Ошибка копирования")
+                } finally {
+                    if (temporary.exists()) temporary.delete()
                 }
             }
             busy = false
@@ -56,13 +103,13 @@ fun BazModelInstallScreen(
     }
 
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L) { ok, message -> modelReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L, 2_000_000_000L) { ok, message -> modelReady = ok; status = message }
     }
     val tokensPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "tokens.txt", 100L) { ok, message -> tokensReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "tokens.txt", 100L, 20_000_000L) { ok, message -> tokensReady = ok; status = message }
     }
     val vadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L) { ok, message -> vadReady = ok; status = message }
+        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L, 5_000_000L) { ok, message -> vadReady = ok; status = message }
     }
 
     Column(
@@ -73,9 +120,9 @@ fun BazModelInstallScreen(
         TextButton(onClick = onBack) { Text("‹ Назад") }
         Text("Установить модель", style = MaterialTheme.typography.headlineMedium)
         Text("Модель GigaAM-v4 и Silero VAD нужны для офлайн-распознавания. Выбранные файлы копируются сюда: files/models/gigaam-v4/.")
-        InstallFileRow("GigaAM-v4 · model.int8.onnx", modelReady) { modelPicker.launch(arrayOf("*/*")) }
-        InstallFileRow("Токены · tokens.txt", tokensReady) { tokensPicker.launch(arrayOf("text/plain", "*/*")) }
-        InstallFileRow("Silero VAD · silero_vad.int8.onnx", vadReady) { vadPicker.launch(arrayOf("*/*")) }
+        InstallFileRow("GigaAM-v4 · model.int8.onnx", modelReady, enabled = !busy) { modelPicker.launch(arrayOf("*/*")) }
+        InstallFileRow("Токены · tokens.txt", tokensReady, enabled = !busy) { tokensPicker.launch(arrayOf("text/plain", "*/*")) }
+        InstallFileRow("Silero VAD · silero_vad.int8.onnx", vadReady, enabled = !busy) { vadPicker.launch(arrayOf("*/*")) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(
@@ -88,14 +135,14 @@ fun BazModelInstallScreen(
 }
 
 @Composable
-private fun InstallFileRow(title: String, ready: Boolean, onChoose: () -> Unit) {
+private fun InstallFileRow(title: String, ready: Boolean, enabled: Boolean, onChoose: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(if (ready) "Скопирован" else "Не выбран", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedButton(onClick = onChoose) { Text(if (ready) "Заменить" else "Выбрать") }
+            OutlinedButton(onClick = onChoose, enabled = enabled) { Text(if (ready) "Заменить" else "Выбрать") }
         }
     }
 }
