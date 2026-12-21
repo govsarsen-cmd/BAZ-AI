@@ -324,9 +324,9 @@ class AiSettingsActivity : Activity() {
         val saved = credentialStore.read(selectedProvider) != null
         val quota = OpenRouterQuota.status(this)
         val searchStatus = if (selectedProvider == AiProvider.GEMINI) {
-            "\\nGoogle Search: ${if (AiProviderSettings.isGeminiGoogleSearchEnabled(this)) "включён" else "выключен"}"
+            "\nGoogle Search: ${if (AiProviderSettings.isGeminiGoogleSearchEnabled(this)) "включён" else "выключен"}"
         } else ""
-        status.text = "Провайдер: ${selectedProvider.displayName}\\nУчётные данные: ${if (saved) "сохранены" else "не заданы"}$searchStatus\\nЛимит BAZ: $quota"
+        status.text = "Провайдер: ${selectedProvider.displayName}\nУчётные данные: ${if (saved) "сохранены" else "не заданы"}$searchStatus\nЛимит BAZ: $quota"
     }
 
     override fun onDestroy() {
