@@ -33,6 +33,7 @@ import java.util.concurrent.Executors
 import com.bazassistant.app.commands.LocalCommandEngine
 import com.bazassistant.app.performance.PerfMonitor
 import com.bazassistant.app.ui.BazModelInstallValidation
+import com.bazassistant.app.ui.BazModelFileInstaller
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiSettingsActivity
@@ -362,25 +363,15 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun copyUriToFile(uri: Uri, target: File, validate: (File) -> Boolean) {
-        target.parentFile?.mkdirs()
-        val temporary = File(target.parentFile, target.name + ".part")
-        try {
-            val input = contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Android не смог открыть выбранный файл")
-            input.use { source -> FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) } }
-            if (!validate(temporary)) {
-                throw IllegalArgumentException("Размер Silero VAD не соответствует допустимому диапазону 50 КБ–2 МБ.")
-            }
-            // Validate the new file before replacing the previous working model.
-            if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось заменить старый VAD-файл")
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
-            }
-        } catch (e: Exception) {
-            temporary.delete()
-            throw e
-        }
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Android не смог открыть выбранный файл")
+        BazModelFileInstaller.install(
+            input = input,
+            target = target,
+            maxBytes = BazModelInstallValidation.VAD_MAX_BYTES,
+            validationError = "Размер Silero VAD не соответствует допустимому диапазону 50 КБ–2 МБ.",
+            validate = validate
+        )
     }
 
     private fun refreshFiles() {
