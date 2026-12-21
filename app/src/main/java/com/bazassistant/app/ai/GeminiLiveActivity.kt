@@ -356,7 +356,7 @@ class GeminiLiveActivity : ComponentActivity() {
                 if (!isCurrent(webSocket)) return
                 val httpStatus = response?.code?.let { " (HTTP $it)" }.orEmpty()
                 disconnectLive(
-                    "Ошибка Gemini Live$httpStatus: ${t.message ?: "соединение прервано"}",
+                    "Ошибка Gemini Live$httpStatus: ${(t.message ?: "соединение прервано").replace(key, "[API-ключ скрыт]")}",
                     sessionId
                 )
             }
