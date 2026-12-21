@@ -267,8 +267,7 @@ class GigaAmTestActivity : Activity() {
             return
         }
 
-        val stage1Running = getSharedPreferences(MicTestService.PREFS_NAME, MODE_PRIVATE)
-            .getBoolean(MicTestService.PREF_RUNNING, false)
+        val stage1Running = MicTestService.isRunning(this)
         if (stage1Running) {
             AlertDialog.Builder(this)
                 .setTitle("Сначала останови Stage 1")
