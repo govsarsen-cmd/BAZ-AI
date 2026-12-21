@@ -219,15 +219,15 @@ class GeminiLiveActivity : ComponentActivity() {
             Request.Builder()
                 .url(GeminiLiveProtocol.websocketUrl(key))
                 .build()
-        } catch (error: Exception) {
-            setStatus(error.message ?: "Не удалось подготовить подключение Gemini Live.")
+        } catch (_: Exception) {
+            setStatus("Не удалось подготовить защищённое подключение Gemini Live.")
             startButton?.isEnabled = true
             return
         }
 
         val newSocket = currentHttpClient().newWebSocket(request, object : WebSocketListener() {
             private fun isCurrent(webSocket: WebSocket): Boolean =
-                sessionGeneration.get() == sessionId && socket === webSocket
+                sessionGeneration.get() == sessionId && (socket == null || socket === webSocket)
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrent(webSocket)) {
@@ -407,6 +407,9 @@ class GeminiLiveActivity : ComponentActivity() {
                 }
 
                 recorderRef.set(local)
+                if (!isCurrentSession(sessionId, webSocket) || !setupComplete || !running.get()) {
+                    return@execute
+                }
                 local.startRecording()
                 val buffer = ShortArray(GeminiLiveProtocol.INPUT_CHUNK_SAMPLES)
 
@@ -597,11 +600,9 @@ class GeminiLiveActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        // The Live session owns an open microphone stream. Stop it as soon as the
-        // activity is no longer visible so audio is not sent after the user leaves.
-        if (socket != null || running.get()) {
-            disconnectLive("Gemini Live отключён: приложение перешло в фон.")
-        }
+        // Invalidate even a connection that is still in its asynchronous handshake.
+        // This prevents a late WebSocket callback from starting the microphone in background.
+        disconnectLive("Gemini Live отключён: приложение перешло в фон.")
         super.onStop()
     }
 
