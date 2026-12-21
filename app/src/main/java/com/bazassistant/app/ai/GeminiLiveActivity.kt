@@ -278,8 +278,10 @@ class GeminiLiveActivity : ComponentActivity() {
                     val message = JSONObject(text)
                     val apiError = message.optJSONObject("error")
                     if (apiError != null) {
-                        val detail = apiError.optString("message", "ошибка API")
-                            .replace(key, "[API-ключ скрыт]")
+                        val detail = redactApiKey(
+                            apiError.optString("message", "ошибка API"),
+                            key
+                        )
                         disconnectLive("Gemini Live: $detail", sessionId)
                         return
                     }
@@ -374,14 +376,17 @@ class GeminiLiveActivity : ComponentActivity() {
                 if (!isCurrent(webSocket)) return
                 val httpStatus = response?.code?.let { " (HTTP $it)" }.orEmpty()
                 disconnectLive(
-                    "Ошибка Gemini Live$httpStatus: ${(t.message ?: "соединение прервано").replace(key, "[API-ключ скрыт]")}",
+                    "Ошибка Gemini Live$httpStatus: ${redactApiKey(t.message ?: "соединение прервано", key)}",
                     sessionId
                 )
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrent(webSocket)) return
-                disconnectLive("Соединение Gemini Live закрыто: $code ${reason.take(160)}", sessionId)
+                disconnectLive(
+                    "Соединение Gemini Live закрыто: $code ${redactApiKey(reason.take(160), key)}",
+                    sessionId
+                )
             }
         })
 
@@ -564,6 +569,15 @@ class GeminiLiveActivity : ComponentActivity() {
             disconnectLive("Gemini Live остановлен: приложение покинуло экран разговора.")
         }
         super.onPause()
+    }
+
+    private fun redactApiKey(value: String, key: String): String {
+        val exactRedacted = if (key.isBlank()) value else value.replace(key, "[API-ключ скрыт]")
+        // OkHttp may render query parameters with percent-encoded credentials.
+        return Regex("(?i)([?&]key=)[^&\\s]+")
+            .replace(exactRedacted) { match ->
+                match.groupValues[1] + "[API-ключ скрыт]"
+            }
     }
 
     private fun appendTranscript(line: String) {
