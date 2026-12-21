@@ -136,6 +136,7 @@ class AiCredentialStore(context: Context) {
         val existing = try {
             getExistingKey(provider)
         } catch (_: Exception) {
+            deleteKeyAlias(provider)
             null
         }
         existing?.let { key ->
