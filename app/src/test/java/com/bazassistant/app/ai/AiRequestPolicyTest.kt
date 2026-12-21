@@ -40,7 +40,7 @@ class AiRequestPolicyTest {
 
     @Test
     fun prioritizesRecentHistoryAndEnforcesCountAndCharacterBudgets() {
-        val history = (0..20).map { AiChatMessage("user", "[$it]" + "x".repeat(10_000)) }
+        val history = (0..20).map { AiChatMessage("user", "[$it]" + "x".repeat(100)) }
 
         val safe = AiRequestPolicy.sanitizeHistory(history)
 
@@ -53,15 +53,15 @@ class AiRequestPolicyTest {
 
     @Test
     fun keepsLatestMessagesWhenTotalHistoryBudgetIsExhausted() {
-        val history = listOf(
-            AiChatMessage("user", "older".repeat(5_000)),
-            AiChatMessage("assistant", "latest".repeat(5_000))
-        )
+        val history = (0..7).map { index ->
+            AiChatMessage(if (index % 2 == 0) "user" else "assistant", "[$index]" + "x".repeat(10_000))
+        }
 
         val safe = AiRequestPolicy.sanitizeHistory(history)
 
-        assertTrue(safe.size <= 2)
-        assertTrue(safe.last().content.startsWith("latest"))
+        assertEquals(4, safe.size)
+        assertTrue(safe.first().content.startsWith("[4]"))
+        assertTrue(safe.last().content.startsWith("[7]"))
         assertTrue(safe.sumOf { it.content.length } <= AiRequestPolicy.MAX_HISTORY_TOTAL_CHARS)
     }
 }
