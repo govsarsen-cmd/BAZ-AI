@@ -1,6 +1,7 @@
 name: Android build check
 
 on:
+  workflow_dispatch:
   pull_request:
     branches:
       - main
@@ -19,6 +20,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v5
