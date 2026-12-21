@@ -71,9 +71,10 @@ class AiRequestPolicyTest {
 
         val safe = AiRequestPolicy.sanitizeHistory(history)
 
-        assertEquals(4, safe.size)
-        assertTrue(safe.first().content.startsWith("[4]"))
+        assertEquals(8, safe.size)
+        assertTrue(safe.first().content.startsWith("[0]"))
         assertTrue(safe.last().content.startsWith("[7]"))
+        assertTrue(safe.all { it.content.length <= AiRequestPolicy.MAX_HISTORY_TOTAL_CHARS / 8 })
         assertTrue(safe.sumOf { it.content.length } <= AiRequestPolicy.MAX_HISTORY_TOTAL_CHARS)
     }
 }
