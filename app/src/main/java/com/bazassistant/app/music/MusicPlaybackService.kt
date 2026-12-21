@@ -62,10 +62,18 @@ class MusicPlaybackService : Service() {
                 }
                 playCurrent()
             }
-            ACTION_PAUSE -> pause()
-            ACTION_RESUME -> resume()
-            ACTION_NEXT -> next()
-            ACTION_PREVIOUS -> previous()
+            ACTION_PAUSE -> {
+                if (player == null && queue.isEmpty()) stopSelf(startId) else pause()
+            }
+            ACTION_RESUME -> {
+                if (queue.isEmpty()) stopSelf(startId) else resume()
+            }
+            ACTION_NEXT -> {
+                if (queue.isEmpty()) stopSelf(startId) else next()
+            }
+            ACTION_PREVIOUS -> {
+                if (queue.isEmpty()) stopSelf(startId) else previous()
+            }
             ACTION_STOP -> stopPlayback()
         }
         return START_NOT_STICKY
