@@ -234,7 +234,8 @@ class GigaAmTestActivity : Activity() {
     private fun refreshButtons() {
         recordButton.isEnabled = !isRecording
         recognizeButton.isEnabled = recordedSamples?.isNotEmpty() == true &&
-            modelFile.isFile && tokensFile.isFile && !isRecording
+            BazModelInstallValidation.isModelReady(modelFile) &&
+            BazModelInstallValidation.isTokensReady(tokensFile) && !isRecording
     }
 
     private fun toggleRecording() {
@@ -278,8 +279,9 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun beginRecording() {
-        if (!modelFile.isFile || !tokensFile.isFile) {
-            statusText.text = "Сначала выбери model.int8.onnx и tokens.txt."
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
+            statusText.text = "Сначала выбери корректные model.int8.onnx и tokens.txt."
             return
         }
 
@@ -386,8 +388,9 @@ class GigaAmTestActivity : Activity() {
             statusText.text = "Сначала запиши фразу."
             return
         }
-        if (!modelFile.isFile || !tokensFile.isFile) {
-            statusText.text = "Не найдены модель или tokens.txt. Выбери оба файла ещё раз."
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
+            statusText.text = "Модель или tokens.txt отсутствуют либо имеют неверный размер. Выбери корректные файлы ещё раз."
             return
         }
 
