@@ -36,6 +36,40 @@ class AiGroundingFormatterTest {
     }
 
     @Test
+    fun sanitizesGoogleSuggestionsAndOnlyKeepsGoogleSearchLinks() {
+        val html = """
+            <div onclick="alert(1)">
+              <a href="https://www.google.com/search?q=android" onmouseover="evil()">Android</a>
+              <a href="javascript:alert(1)">unsafe</a>
+              <a href="https://evil.example/search?q=android">external</a>
+              <script>stealCookies()</script>
+              <img src="https://evil.example/tracker.png">
+            </div>
+        """.trimIndent()
+
+        val safe = AiGroundingFormatter.sanitizeSearchSuggestionsHtml(html).orEmpty()
+
+        assertTrue(safe.contains("<a href="))
+        assertTrue(safe.contains("https://www.google.com/search?q=android"))
+        assertTrue(safe.contains("Android"))
+        assertTrue(safe.contains("unsafe"))
+        assertTrue(safe.contains("external"))
+        assertFalse(safe.contains("onclick"))
+        assertFalse(safe.contains("onmouseover"))
+        assertFalse(safe.contains("javascript:"))
+        assertFalse(safe.contains("evil.example"))
+        assertFalse(safe.contains("stealCookies"))
+        assertFalse(safe.contains("<script"))
+        assertFalse(safe.contains("<img"))
+    }
+
+    @Test
+    fun rejectsOversizedOrEmptySuggestionMarkup() {
+        assertEquals(null, AiGroundingFormatter.sanitizeSearchSuggestionsHtml(" "))
+        assertEquals(null, AiGroundingFormatter.sanitizeSearchSuggestionsHtml("x".repeat(8_001)))
+    }
+
+    @Test
     fun returnsPlainAnswerWhenNoGroundingMetadataExists() {
         assertEquals(
             "Обычный ответ",
