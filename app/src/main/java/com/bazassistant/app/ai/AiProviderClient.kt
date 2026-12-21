@@ -296,7 +296,7 @@ class AiProviderClient(context: Context? = null) {
             .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
             .put("generation_config", JSONObject().put("max_output_tokens", maxTokens.coerceIn(128, 4096)))
             .put("stream", true)
-            .put("store", false)
+            .put("store", true)
 
         val request = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/interactions")
@@ -329,6 +329,7 @@ class AiProviderClient(context: Context? = null) {
                     val searchQueries = linkedSetOf<String>()
                     val eventData = StringBuilder()
                     var eventName = ""
+                    var interactionId: String? = null
                     var receivedText = false
                     var completed = false
 
@@ -346,6 +347,10 @@ class AiProviderClient(context: Context? = null) {
                             throw IOException("Gemini Search прислал некорректное SSE-событие.")
                         }
                         val eventType = json.optString("event_type", eventName)
+                        if (eventType == "interaction.created") {
+                            interactionId = json.optJSONObject("interaction")
+                                ?.optString("id")?.takeIf { it.isNotBlank() }
+                        }
                         val errorObject = json.optJSONObject("error")
                         if (errorObject != null || eventType == "error") {
                             val detail = errorObject?.optString("message")
@@ -386,11 +391,25 @@ class AiProviderClient(context: Context? = null) {
 
                         if (eventType == "step.delta") {
                             val delta = json.optJSONObject("delta")
-                            if (delta?.optString("type") == "text") {
-                                val text = delta.optString("text")
-                                if (text.isNotEmpty()) {
-                                    receivedText = true
-                                    listener.onDelta(text)
+                            when (delta?.optString("type")) {
+                                "text" -> {
+                                    val text = delta.optString("text")
+                                    if (text.isNotEmpty()) {
+                                        receivedText = true
+                                        listener.onDelta(text)
+                                    }
+                                }
+                                "google_search_call" -> {
+                                    val arguments = delta.optJSONObject("arguments")
+                                    val queries = arguments?.optJSONArray("queries")
+                                    if (queries != null) {
+                                        for (index in 0 until queries.length()) {
+                                            queries.optString(index).trim()
+                                                .takeIf { it.isNotEmpty() }?.let(searchQueries::add)
+                                        }
+                                    }
+                                    arguments?.optString("query")
+                                        ?.trim()?.takeIf { it.isNotEmpty() }?.let(searchQueries::add)
                                 }
                             }
                         }
@@ -429,6 +448,11 @@ class AiProviderClient(context: Context? = null) {
                     if (!receivedText) {
                         throw IOException("Google Gemini не прислал текстовый ответ.")
                     }
+                    val metadata = interactionId?.let {
+                        fetchGeminiGroundingMetadata(it, credentials.apiKey)
+                    }
+                    metadata?.first?.forEach { sourceItem -> sources[sourceItem.url] = sourceItem }
+                    metadata?.second?.forEach(searchQueries::add)
                     listener.onGrounding(sources.values.toList(), searchQueries.toList())
                 }
                 if (!call.isCanceled()) listener.onComplete()
@@ -449,6 +473,85 @@ class AiProviderClient(context: Context? = null) {
             }
         }
         return call
+    }
+
+    /**
+     * The streaming endpoint emits text and search-call deltas, while the completed
+     * interaction contains the citation annotations and Search Suggestions payload.
+     * Fetch that completed record, then request its deletion to minimize server-side
+     * retention. Deletion is best-effort; Google's service retention terms still apply.
+     */
+    private fun fetchGeminiGroundingMetadata(
+        interactionId: String,
+        apiKey: String
+    ): Pair<List<AiGroundingSource>, List<String>> {
+        val baseUrl = "https://generativelanguage.googleapis.com/v1beta/interactions".toHttpUrl()
+        val interactionUrl = baseUrl.newBuilder().addPathSegment(interactionId).build()
+        val sources = linkedMapOf<String, AiGroundingSource>()
+        val queries = linkedSetOf<String>()
+
+        try {
+            val getRequest = Request.Builder()
+                .url(interactionUrl)
+                .header("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            http.newCall(getRequest).execute().use { response ->
+                if (response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    val interaction = JSONObject(body)
+                    val steps = interaction.optJSONArray("steps")
+                    if (steps != null) {
+                        for (stepIndex in 0 until steps.length()) {
+                            val step = steps.optJSONObject(stepIndex) ?: continue
+                            when (step.optString("type")) {
+                                "google_search_call" -> {
+                                    val arguments = step.optJSONObject("arguments")
+                                    val foundQueries = arguments?.optJSONArray("queries")
+                                    if (foundQueries != null) {
+                                        for (index in 0 until foundQueries.length()) {
+                                            foundQueries.optString(index).trim()
+                                                .takeIf { it.isNotEmpty() }?.let(queries::add)
+                                        }
+                                    }
+                                }
+                                "model_output" -> {
+                                    val content = step.optJSONArray("content") ?: continue
+                                    for (contentIndex in 0 until content.length()) {
+                                        val block = content.optJSONObject(contentIndex) ?: continue
+                                        if (block.optString("type") != "text") continue
+                                        val annotations = block.optJSONArray("annotations") ?: continue
+                                        for (annotationIndex in 0 until annotations.length()) {
+                                            val annotation = annotations.optJSONObject(annotationIndex) ?: continue
+                                            if (annotation.optString("type") != "url_citation") continue
+                                            val url = annotation.optString("url").trim()
+                                            if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
+                                                val title = annotation.optString("title").ifBlank { url }
+                                                sources[url] = AiGroundingSource(title, url)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Search queries streamed earlier remain available even if citation retrieval fails.
+        } finally {
+            try {
+                val deleteRequest = Request.Builder()
+                    .url(interactionUrl)
+                    .header("x-goog-api-key", apiKey)
+                    .delete()
+                    .build()
+                http.newCall(deleteRequest).execute().close()
+            } catch (_: Exception) {
+                // Best-effort cleanup; never replace the model response with a cleanup error.
+            }
+        }
+        return sources.values.toList() to queries.toList()
     }
 
     fun shutdown() {
