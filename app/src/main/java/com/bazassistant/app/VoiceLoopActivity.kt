@@ -651,14 +651,18 @@ class VoiceLoopActivity : Activity() {
 
     private fun recognizeAndInterpret(samples: FloatArray, requestId: Long) {
         try {
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
             runOnUiThread {
-                assistantOrb?.setState(BazOrbState.PROCESSING)
-                statusText.text = "Распознаю фразу локально на GigaAM-v4…"
+                if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
+                    assistantOrb?.setState(BazOrbState.PROCESSING)
+                    statusText.text = "Распознаю фразу локально на GigaAM-v4…"
+                }
             }
+
             var initMs = 0L
             var current = recognizer
             if (current == null) {
-                val start = SystemClock.elapsedRealtime()
+                val startInit = SystemClock.elapsedRealtime()
                 val modelConfig = OfflineModelConfig(
                     nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
                     tokens = tokensFile.absolutePath,
@@ -674,8 +678,9 @@ class VoiceLoopActivity : Activity() {
                     )
                 )
                 recognizer = current
-                initMs = SystemClock.elapsedRealtime() - start
+                initMs = SystemClock.elapsedRealtime() - startInit
             }
+
             val duration = samples.size.toDouble() / SAMPLE_RATE
             val startNanos = SystemClock.elapsedRealtimeNanos()
             val stream = current.createStream()
@@ -690,9 +695,13 @@ class VoiceLoopActivity : Activity() {
             } finally {
                 stream.release()
             }
+
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
             if (returnTranscriptOnly) {
+                finishProcessing(requestId)
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed && result.isNotBlank()) {
+                    if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
+                    if (result.isNotBlank()) {
                         setResult(RESULT_OK, Intent().putExtra(EXTRA_RECOGNIZED_TEXT, result))
                     } else {
                         setResult(RESULT_CANCELED)
@@ -701,10 +710,15 @@ class VoiceLoopActivity : Activity() {
                 }
                 return
             }
+
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
             val commandOutcome = commandEngine.execute(result)
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
             PerfMonitor.mark("intent_done")
             if (commandOutcome.handled) PerfMonitor.mark("action_done")
+
             runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
                 transcriptText.text = if (result.isBlank()) "(пустой результат)" else result
                 statusText.text = "Готово · Stage 6 · ${speechOutput.engineLabel}\n" +
                     "Длина фразы: ${"%.2f".format(Locale.US, duration)} с\n" +
@@ -718,16 +732,20 @@ class VoiceLoopActivity : Activity() {
                     interpretationText.text = commandOutcome.displayText
                     lastSpeechText = commandOutcome.speechText
                     speechOutput.speak(commandOutcome.speechText)
+                    finishProcessing(requestId)
                 } else {
                     interpretationText.text = "Локальная команда не найдена. Передаю запрос разговорному ИИ…"
-                    requestAiAnswer(result)
+                    requestAiAnswer(result, requestId)
                 }
             }
-        } catch (e: Exception) {
+        } catch (error: Exception) {
+            finishProcessing(requestId)
             runOnUiThread {
-                statusText.text = "Ошибка ASR: ${e.message ?: e.javaClass.simpleName}"
-                listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
-                refreshFiles()
+                if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
+                    statusText.text = "Ошибка ASR: ${error.message ?: error.javaClass.simpleName}"
+                    listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
+                    refreshFiles()
+                }
             }
         }
     }
