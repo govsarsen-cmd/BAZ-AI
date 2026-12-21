@@ -397,7 +397,8 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun recognizeRecording() {
-        val samples = recordedSamples
+        if (isRecognizing || isInstallingFiles || isRecording) return
+        val samples = recordedSamples?.copyOf()
         if (samples == null || samples.isEmpty()) {
             statusText.text = "Сначала запиши фразу."
             return
@@ -408,65 +409,99 @@ class GigaAmTestActivity : Activity() {
             return
         }
 
-        recognizeButton.isEnabled = false
-        recordButton.isEnabled = false
+        val requestId = recognitionGeneration.incrementAndGet()
+        isRecognizing = true
+        refreshButtons()
         statusText.text = "Загружаю GigaAM-v4 и распознаю фразу на CPU…"
 
-        worker.execute {
-            var stream: com.k2fsa.sherpa.onnx.OfflineStream? = null
-            try {
-                var initMs = 0L
-                var currentRecognizer = recognizer
-                if (currentRecognizer == null) {
-                    val initStart = SystemClock.elapsedRealtime()
-                    val modelConfig = OfflineModelConfig(
-                        nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
-                        tokens = tokensFile.absolutePath,
-                        numThreads = 3,
-                        debug = false,
-                        provider = "cpu",
-                        modelType = "nemo_ctc"
-                    )
-                    val config = OfflineRecognizerConfig(
-                        featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
-                        modelConfig = modelConfig
-                    )
-                    currentRecognizer = OfflineRecognizer(config = config)
-                    recognizer = currentRecognizer
-                    initMs = SystemClock.elapsedRealtime() - initStart
-                }
-
-                val audioDuration = samples.size.toDouble() / SAMPLE_RATE
-                val decodeStart = SystemClock.elapsedRealtimeNanos()
-                stream = currentRecognizer.createStream()
-                stream.acceptWaveform(samples, sampleRate = SAMPLE_RATE)
-                currentRecognizer.decode(stream)
-                val transcript = currentRecognizer.getResult(stream).text.trim()
-                val decodeMs = (SystemClock.elapsedRealtimeNanos() - decodeStart) / 1_000_000.0
-                val rtf = if (audioDuration > 0.0) (decodeMs / 1000.0) / audioDuration else 0.0
-
-                runOnUiThread {
-                    resultText.text = if (transcript.isBlank()) "(пустой результат)" else transcript
-                    statusText.text = buildString {
-                        append("Готово · GigaAM-v4 CTC E2E INT8\n")
-                        append("Загрузка модели: ${initMs} мс\n")
-                        append("Распознавание: ${"%.0f".format(decodeMs)} мс\n")
-                        append("Длина аудио: ${"%.2f".format(audioDuration)} с\n")
-                        append("RTF: ${"%.3f".format(rtf)}")
-                    }
-                    refreshButtons()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Ошибка GigaAM/sherpa-onnx: ${e.message ?: e.javaClass.simpleName}"
-                    refreshButtons()
-                }
-            } finally {
+        try {
+            worker.execute {
+                var stream: com.k2fsa.sherpa.onnx.OfflineStream? = null
                 try {
-                    stream?.release()
-                } catch (_: Exception) {
+                    if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                        return@execute
+                    }
+
+                    var initMs = 0L
+                    var currentRecognizer = recognizer
+                    if (currentRecognizer == null) {
+                        val initStart = SystemClock.elapsedRealtime()
+                        val modelConfig = OfflineModelConfig(
+                            nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
+                            tokens = tokensFile.absolutePath,
+                            numThreads = 3,
+                            debug = false,
+                            provider = "cpu",
+                            modelType = "nemo_ctc"
+                        )
+                        val config = OfflineRecognizerConfig(
+                            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
+                            modelConfig = modelConfig
+                        )
+                        val created = OfflineRecognizer(config = config)
+                        if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                            created.release()
+                            return@execute
+                        }
+                        recognizer = created
+                        currentRecognizer = created
+                        initMs = SystemClock.elapsedRealtime() - initStart
+                    }
+
+                    val activeRecognizer = currentRecognizer ?: return@execute
+                    if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                        return@execute
+                    }
+
+                    val audioDuration = samples.size.toDouble() / SAMPLE_RATE
+                    val decodeStart = SystemClock.elapsedRealtimeNanos()
+                    val activeStream = activeRecognizer.createStream()
+                    stream = activeStream
+                    activeStream.acceptWaveform(samples, sampleRate = SAMPLE_RATE)
+                    activeRecognizer.decode(activeStream)
+                    if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                        return@execute
+                    }
+
+                    val transcript = activeRecognizer.getResult(activeStream).text.trim()
+                    val decodeMs = (SystemClock.elapsedRealtimeNanos() - decodeStart) / 1_000_000.0
+                    val rtf = if (audioDuration > 0.0) (decodeMs / 1000.0) / audioDuration else 0.0
+
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || requestId != recognitionGeneration.get()) {
+                            return@runOnUiThread
+                        }
+                        resultText.text = if (transcript.isBlank()) "(пустой результат)" else transcript
+                        statusText.text = buildString {
+                            append("Готово · GigaAM-v4 CTC E2E INT8\n")
+                            append("Загрузка модели: ${initMs} мс\n")
+                            append("Распознавание: ${"%.0f".format(decodeMs)} мс\n")
+                            append("Длина аудио: ${"%.2f".format(audioDuration)} с\n")
+                            append("RTF: ${"%.3f".format(rtf)}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || requestId != recognitionGeneration.get()) {
+                            return@runOnUiThread
+                        }
+                        statusText.text = "Ошибка GigaAM/sherpa-onnx: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                } finally {
+                    try {
+                        stream?.release()
+                    } catch (_: Exception) {
+                    }
+                    isRecognizing = false
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) refreshButtons()
+                    }
                 }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            isRecognizing = false
+            statusText.text = "Обработчик распознавания уже остановлен."
+            refreshButtons()
         }
     }
 
@@ -479,12 +514,17 @@ class GigaAmTestActivity : Activity() {
     }
 
     override fun onDestroy() {
+        recognitionGeneration.incrementAndGet()
         isRecording = false
+        isRecognizing = false
+        isInstallingFiles = false
+        recordedSamples = null
         try {
             audioRecord?.stop()
         } catch (_: Exception) {
         }
-        worker.execute { releaseRecognizer() }
+        audioRecord = null
+        runCatching { worker.execute { releaseRecognizer() } }
         worker.shutdown()
         super.onDestroy()
     }
