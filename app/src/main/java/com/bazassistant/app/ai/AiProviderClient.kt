@@ -20,6 +20,7 @@ interface AiProviderStreamListener {
     fun onDelta(text: String)
     fun onComplete()
     fun onError(message: String)
+    fun onGrounding(sources: List<AiGroundingSource>, searchQueries: List<String>) = Unit
 }
 
 /**
@@ -69,6 +70,14 @@ class AiProviderClient(context: Context? = null) {
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
         if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
             throw IllegalArgumentException("Для Cloudflare нужен Account ID.")
+        }
+
+        if (provider == AiProvider.GEMINI && appContext != null &&
+            AiProviderSettings.isGeminiGoogleSearchEnabled(appContext)
+        ) {
+            return streamGeminiWithGoogleSearch(
+                model, credentials, history, userMessage, listener, maxTokens, systemPrompt
+            )
         }
 
         val messages = JSONArray()
@@ -227,6 +236,211 @@ class AiProviderClient(context: Context? = null) {
                             "Нет соединения с интернетом или не найден сервер ${provider.displayName}."
                         else -> redact(
                             error.message ?: "Не удалось выполнить запрос к ${provider.displayName}.",
+                            credentials.apiKey
+                        )
+                    }
+                    listener.onError(message)
+                }
+            }
+        }
+        return call
+    }
+
+    /**
+     * Google Search is available through the native Gemini Interactions API, not the
+     * OpenAI-compatible chat-completions endpoint. This path is opt-in and keeps the
+     * API key in the x-goog-api-key header.
+     */
+    private fun streamGeminiWithGoogleSearch(
+        model: String,
+        credentials: AiProviderCredentials,
+        history: List<AiChatMessage>,
+        userMessage: String,
+        listener: AiProviderStreamListener,
+        maxTokens: Int,
+        systemPrompt: String?
+    ): Call {
+        require(credentials.apiKey.isNotBlank()) { "Для Gemini нужен API-ключ." }
+
+        val input = JSONArray()
+        history.takeLast(12).forEach { item ->
+            val role = when (item.role) {
+                "user" -> "user_input"
+                "assistant" -> "model_output"
+                else -> null
+            } ?: return@forEach
+            if (item.content.isNotBlank()) {
+                input.put(
+                    JSONObject()
+                        .put("type", role)
+                        .put("content", JSONArray().put(
+                            JSONObject().put("type", "text").put("text", item.content)
+                        ))
+                )
+            }
+        }
+        input.put(
+            JSONObject()
+                .put("type", "user_input")
+                .put("content", JSONArray().put(
+                    JSONObject().put("type", "text").put("text", userMessage)
+                ))
+        )
+
+        val prompt = systemPrompt ?: appContext?.let { AiPersonaSettings.systemPrompt(it) }
+            ?: AiPersonaSettings.defaultSystemPrompt()
+        val payload = JSONObject()
+            .put("model", model)
+            .put("input", input)
+            .put("system_instruction", prompt)
+            .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
+            .put("generation_config", JSONObject().put("max_output_tokens", maxTokens.coerceIn(128, 4096)))
+            .put("stream", true)
+            .put("store", false)
+
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/interactions")
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .header("x-goog-api-key", credentials.apiKey)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        val call = http.newCall(request)
+        executor.execute {
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errorBody = response.body?.string()?.take(1200).orEmpty()
+                        throw IOException(
+                            httpError(
+                                AiProvider.GEMINI,
+                                response.code,
+                                response.header("Retry-After"),
+                                errorBody,
+                                credentials.apiKey
+                            )
+                        )
+                    }
+
+                    val source = response.body?.source()
+                        ?: throw IOException("Google Gemini вернул пустой поток.")
+                    val sources = linkedMapOf<String, AiGroundingSource>()
+                    val searchQueries = linkedSetOf<String>()
+                    val eventData = StringBuilder()
+                    var eventName = ""
+                    var receivedText = false
+                    var completed = false
+
+                    fun consumeEvent(rawData: String) {
+                        val data = rawData.trim()
+                        if (data.isEmpty()) return
+                        if (data == "[DONE]") {
+                            completed = true
+                            return
+                        }
+
+                        val json = try {
+                            JSONObject(data)
+                        } catch (_: Exception) {
+                            throw IOException("Gemini Search прислал некорректное SSE-событие.")
+                        }
+                        val eventType = json.optString("event_type", eventName)
+                        val errorObject = json.optJSONObject("error")
+                        if (errorObject != null || eventType == "error") {
+                            val detail = errorObject?.optString("message")
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Google Gemini сообщил об ошибке поискового запроса."
+                            throw IOException("Google Gemini: \${redact(detail, credentials.apiKey)}")
+                        }
+
+                        val step = json.optJSONObject("step")
+                        when (step?.optString("type")) {
+                            "google_search_call" -> {
+                                val arguments = step.optJSONObject("arguments")
+                                val queries = arguments?.optJSONArray("queries")
+                                if (queries != null) {
+                                    for (index in 0 until queries.length()) {
+                                        queries.optString(index).trim()
+                                            .takeIf { it.isNotEmpty() }?.let(searchQueries::add)
+                                    }
+                                }
+                                arguments?.optString("query")
+                                    ?.trim()?.takeIf { it.isNotEmpty() }?.let(searchQueries::add)
+                            }
+                            "google_search_result" -> {
+                                val results = step.optJSONArray("result")
+                                if (results != null) {
+                                    for (index in 0 until results.length()) {
+                                        val item = results.optJSONObject(index) ?: continue
+                                        val url = item.optString("url").trim()
+                                        if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
+                                            val title = item.optString("title").ifBlank { url }
+                                            val snippet = item.optString("snippet")
+                                            sources[url] = AiGroundingSource(title, url, snippet)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (eventType == "step.delta") {
+                            val delta = json.optJSONObject("delta")
+                            if (delta?.optString("type") == "text") {
+                                val text = delta.optString("text")
+                                if (text.isNotEmpty()) {
+                                    receivedText = true
+                                    listener.onDelta(text)
+                                }
+                            }
+                        }
+                        if (eventType == "interaction.completed") completed = true
+                        if (eventType == "interaction.failed") {
+                            throw IOException("Google Gemini завершил поисковый запрос с ошибкой.")
+                        }
+                    }
+
+                    while (!call.isCanceled() && !completed) {
+                        val line = source.readUtf8Line() ?: break
+                        if (line.isEmpty()) {
+                            if (eventData.isNotEmpty()) {
+                                consumeEvent(eventData.toString())
+                                eventData.setLength(0)
+                            }
+                            eventName = ""
+                            continue
+                        }
+                        if (line.startsWith(":")) continue
+                        if (line.startsWith("event:")) {
+                            eventName = line.substringAfter(':').trim()
+                        } else if (line.startsWith("data:")) {
+                            if (eventData.isNotEmpty()) eventData.append('\n')
+                            eventData.append(line.substringAfter(':').trimStart())
+                        }
+                    }
+
+                    if (!call.isCanceled() && !completed && eventData.isNotEmpty()) {
+                        consumeEvent(eventData.toString())
+                    }
+                    if (call.isCanceled()) return@execute
+                    if (!completed) {
+                        throw IOException("Поток Google Gemini оборвался до завершения взаимодействия.")
+                    }
+                    if (!receivedText) {
+                        throw IOException("Google Gemini не прислал текстовый ответ.")
+                    }
+                    listener.onGrounding(sources.values.toList(), searchQueries.toList())
+                }
+                if (!call.isCanceled()) listener.onComplete()
+            } catch (error: Exception) {
+                if (!call.isCanceled()) {
+                    val message = when (error) {
+                        is java.net.SocketTimeoutException ->
+                            "Истекло время ожидания ответа Google Gemini Search."
+                        is java.net.UnknownHostException ->
+                            "Нет соединения с интернетом или не найден сервер Google Gemini."
+                        else -> redact(
+                            error.message ?: "Не удалось выполнить поиск Google через Gemini.",
                             credentials.apiKey
                         )
                     }
