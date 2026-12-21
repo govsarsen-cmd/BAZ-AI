@@ -69,8 +69,7 @@ class BazHomeActivity : ComponentActivity() {
     private var activeAssistantController: AssistantController? = null
 
     override fun onStop() {
-        activeAssistantController?.cancelRequest()
-        activeAssistantController?.stopSpeaking()
+        activeAssistantController?.pauseForBackground()
         super.onStop()
     }
 
