@@ -109,6 +109,15 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        // This legacy developer screen is also screen-bound. Do not keep
+        // cloud text requests or synthesized speech running after it loses focus.
+        activeCall?.cancel()
+        activeCall = null
+        speechOutput.stop()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         activeCall?.cancel()
         activeCall = null
