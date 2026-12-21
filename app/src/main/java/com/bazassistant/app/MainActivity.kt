@@ -20,6 +20,8 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
+import android.text.util.Linkify
+import android.text.method.LinkMovementMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -42,6 +44,8 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiCredentialStore
+import com.bazassistant.app.ai.AiGroundingFormatter
+import com.bazassistant.app.ai.AiGroundingSource
 import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProviderClient
 import com.bazassistant.app.ai.AiProviderSettings
@@ -514,7 +518,12 @@ class MainActivity : Activity() {
             loading.addView(label(
                 if (streamingAnswer.isEmpty()) "BAZ думает…" else streamingAnswer.toString(),
                 14f, palette.primary, false
-            ).also { streamingBubble = it })
+            ).also {
+                streamingBubble = it
+                it.autoLinkMask = Linkify.WEB_URLS
+                it.linksClickable = true
+                it.movementMethod = LinkMovementMethod.getInstance()
+            })
             messageColumn.addView(loading, topParams(8))
             BazMotion.enter(loading, offsetPx = dp(5).toFloat(), durationMs = 210L)
         }
@@ -623,6 +632,9 @@ class MainActivity : Activity() {
             setTextColor(palette.primary)
             setLineSpacing(dp(2).toFloat(), 1f)
             setTextIsSelectable(true)
+            autoLinkMask = Linkify.WEB_URLS
+            linksClickable = true
+            movementMethod = LinkMovementMethod.getInstance()
         }
         bubble.addView(body, topParams(if (isUser) 0 else 5))
         bubble.addView(label(formatTime(message.timestamp), 10f, palette.muted, false, 7))
@@ -769,9 +781,11 @@ class MainActivity : Activity() {
         streamingAnswer.clear()
         showConversation(conversation)
         val history = conversation.messages.dropLast(1).takeLast(12)
-            .filter { it.role == "user" || it.role == "assistant" }
+            .filter { (it.role == "user" || it.role == "assistant") && !AiPrivacy.looksSensitive(it.content) }
             .map { AiChatMessage(it.role, it.content) }
 
+        var groundingSources: List<AiGroundingSource> = emptyList()
+        var groundingQueries: List<String> = emptyList()
         activeCall = try {
             aiProviderClient.stream(
                 provider = selection.provider,
@@ -790,8 +804,15 @@ class MainActivity : Activity() {
                         }
                     }
 
+                    override fun onGrounding(sources: List<AiGroundingSource>, searchQueries: List<String>) {
+                        groundingSources = sources
+                        groundingQueries = searchQueries
+                    }
+
                     override fun onComplete() {
-                        val answer = streamingAnswer.toString().trim()
+                        val answer = AiGroundingFormatter.appendToAnswer(
+                            streamingAnswer.toString(), groundingSources, groundingQueries
+                        )
                         runOnUiThread {
                             activeCall = null
                             activeStreamConversationId = null
