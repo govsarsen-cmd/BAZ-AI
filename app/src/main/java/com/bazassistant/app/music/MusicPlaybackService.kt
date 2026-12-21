@@ -22,7 +22,9 @@ import com.bazassistant.app.R
  * Bluetooth controls work without an additional runtime library.
  */
 class MusicPlaybackService : Service() {
-    private var player: MediaPlayer? = null
+    @Volatile private var player: MediaPlayer? = null
+    @Volatile private var playerPrepared = false
+    @Volatile private var playWhenReady = false
     private var session: MediaSession? = null
     private val queue = mutableListOf<Uri>()
     private var index = 0
@@ -70,53 +72,101 @@ class MusicPlaybackService : Service() {
     }
 
     private fun playCurrent() {
-        val uri = queue.getOrNull(index) ?: return
+        val uri = queue.getOrNull(index) ?: run {
+            stopPlayback()
+            return
+        }
         releasePlayer()
+        playWhenReady = true
         try {
             startForeground(NOTIFICATION_ID, notification("Загрузка трека", false))
-            player = MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            val newPlayer = MediaPlayer()
+            player = newPlayer
+            newPlayer.setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build())
+            newPlayer.setDataSource(this@MusicPlaybackService, uri)
+            newPlayer.setOnPreparedListener { prepared ->
+                if (player !== prepared) {
+                    runCatching { prepared.release() }
+                    return@setOnPreparedListener
+                }
+                playerPrepared = true
+                session?.setMetadata(android.media.MediaMetadata.Builder()
+                    .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, uri.lastPathSegment ?: "Локальный трек")
                     .build())
-                setDataSource(this@MusicPlaybackService, uri)
-                setOnPreparedListener {
-                    it.start()
-                    session?.setMetadata(android.media.MediaMetadata.Builder()
-                        .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, uri.lastPathSegment ?: "Локальный трек")
-                        .build())
-                    publishState(PlaybackState.STATE_PLAYING)
-                    updateNotification(true)
+                if (playWhenReady) {
+                    runCatching { prepared.start() }
+                        .onSuccess {
+                            publishState(PlaybackState.STATE_PLAYING)
+                            updateNotification(true)
+                        }
+                        .onFailure {
+                            Log.e(TAG, "Unable to start prepared audio", it)
+                            releasePlayer()
+                            publishState(PlaybackState.STATE_ERROR)
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                } else {
+                    publishState(PlaybackState.STATE_PAUSED)
+                    updateNotification(false)
                 }
-                setOnCompletionListener { next() }
-                setOnErrorListener { _, what, extra ->
-                    Log.w(TAG, "MediaPlayer error: $what/$extra")
-                    publishState(PlaybackState.STATE_ERROR)
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    true
-                }
-                prepareAsync()
             }
+            newPlayer.setOnCompletionListener { completed ->
+                if (player === completed) next()
+                else runCatching { completed.release() }
+            }
+            newPlayer.setOnErrorListener { failed, what, extra ->
+                Log.w(TAG, "MediaPlayer error: $what/$extra")
+                if (player === failed) {
+                    player = null
+                    playerPrepared = false
+                    playWhenReady = false
+                    runCatching { failed.release() }
+                    publishState(PlaybackState.STATE_ERROR)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                } else {
+                    runCatching { failed.release() }
+                }
+                true
+            }
+            newPlayer.prepareAsync()
         } catch (error: Exception) {
             Log.e(TAG, "Unable to play local audio", error)
+            releasePlayer()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
 
     private fun resume() {
+        playWhenReady = true
         val current = player
         if (current == null) {
             playCurrent()
             return
         }
+        if (!playerPrepared) return
         runCatching { current.start() }
-        publishState(PlaybackState.STATE_PLAYING)
-        updateNotification(true)
+            .onSuccess {
+                publishState(PlaybackState.STATE_PLAYING)
+                updateNotification(true)
+            }
+            .onFailure {
+                Log.e(TAG, "Unable to resume local audio", it)
+                releasePlayer()
+                publishState(PlaybackState.STATE_ERROR)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
     }
 
     private fun pause() {
-        runCatching { player?.pause() }
+        playWhenReady = false
+        if (playerPrepared) runCatching { player?.pause() }
         publishState(PlaybackState.STATE_PAUSED)
         updateNotification(false)
     }
@@ -190,9 +240,12 @@ class MusicPlaybackService : Service() {
     }
 
     private fun releasePlayer() {
-        runCatching { player?.stop() }
-        runCatching { player?.release() }
+        val current = player
         player = null
+        playerPrepared = false
+        playWhenReady = false
+        runCatching { current?.stop() }
+        runCatching { current?.release() }
     }
 
     override fun onDestroy() {
