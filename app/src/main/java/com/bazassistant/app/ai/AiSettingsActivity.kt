@@ -97,10 +97,16 @@ class AiSettingsActivity : Activity() {
         val cloudConsent = CheckBox(this).apply {
             setTextColor(palette.primary)
             buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
-            text = "Разрешаю отправлять выбранному облачному ИИ только текст моих несекретных вопросов (введённый вручную или распознанный из речи) и ограниченную историю диалога (до 12 сообщений). Аудио, локальные команды, Telegram-уведомления и API-ключи не отправляются. Согласие можно отключить здесь."
+            text = "Разрешаю отправлять выбранному облачному ИИ только текст моих несекретных вопросов (введённый вручную или распознанный из речи) и ограниченную историю диалога (до 12 сообщений). Аудио не отправляется в чатовые модели; Gemini Live передаёт микрофон Google только после отдельного нажатия «Начать». Локальные команды, Telegram-уведомления и API-ключи не отправляются. Отключение действует для новых запросов; уже переданный запрос отозвать нельзя."
             isChecked = AiPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 AiPrivacy.setCloudTextAllowed(this@AiSettingsActivity, checked)
+                if (!checked) {
+                    testGeneration++
+                    testCall?.cancel()
+                    testCall = null
+                    status.text = "Согласие отключено. Новые облачные запросы заблокированы; уже отправленные запросы отозвать нельзя."
+                }
             }
         }
         root.addView(cloudConsent, params(12))
@@ -254,6 +260,9 @@ class AiSettingsActivity : Activity() {
     }
 
     private fun saveCredentials() {
+        testGeneration++
+        testCall?.cancel()
+        testCall = null
         val existing = credentialStore.read(selectedProvider)
         val key = keyInput.text?.toString()?.trim().orEmpty().ifBlank { existing?.apiKey.orEmpty() }
         val accountId = if (selectedProvider.requiresAccountId) {
