@@ -63,62 +63,22 @@ fun BazModelInstallScreen(
         busy = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                val directory = File(context.filesDir, "models/gigaam-v4").apply { mkdirs() }
-                val target = File(directory, targetName)
-                val temporary = File(directory, "$targetName.installing")
-                val backup = File(directory, "$targetName.previous")
+                val target = File(context.filesDir, "models/gigaam-v4/$targetName")
                 try {
-                    // Recover the previous good file if the process was interrupted mid-replace.
-                    if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
-                        throw IllegalStateException("Не удалось восстановить предыдущий файл $targetName.")
-                    }
-
-                    context.contentResolver.openInputStream(uri)?.use { source ->
-                        FileOutputStream(temporary).use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            var total = 0L
-                            while (true) {
-                                val count = source.read(buffer)
-                                if (count < 0) break
-                                if (count == 0) continue
-                                total += count
-                                if (total > maxBytes) {
-                                    throw IllegalArgumentException("Файл $targetName превышает допустимый размер.")
-                                }
-                                output.write(buffer, 0, count)
-                            }
-                            output.fd.sync()
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
+                    BazModelFileInstaller.install(
+                        input = input,
+                        target = target,
+                        maxBytes = maxBytes,
+                        validationError = "Размер файла $targetName не подходит.",
+                        validate = { candidate ->
+                            candidate.isFile && candidate.length() in minBytes..maxBytes
                         }
-                    } ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
-
-                    val fileSize = temporary.length()
-                    if (fileSize < minBytes || fileSize > maxBytes) {
-                        throw IllegalArgumentException("Размер файла $targetName не подходит.")
-                    }
-
-                    // Keep the installed version until the replacement file is fully copied
-                    // and validated. Restore it if the final rename fails.
-                    if (backup.exists() && !backup.delete()) {
-                        throw IllegalStateException("Не удалось очистить резервную копию $targetName.")
-                    }
-                    val hadPrevious = target.exists()
-                    if (hadPrevious && !target.renameTo(backup)) {
-                        throw IllegalStateException("Не удалось сохранить предыдущую версию $targetName.")
-                    }
-                    if (!temporary.renameTo(target)) {
-                        val restored = !hadPrevious || backup.renameTo(target)
-                        throw IllegalStateException(
-                            if (restored) "Не удалось сохранить новый файл $targetName. Старая версия восстановлена."
-                            else "Не удалось сохранить новый файл и восстановить резервную копию $targetName."
-                        )
-                    }
-                    if (backup.exists()) backup.delete()
+                    )
                     true to "Файл $targetName установлен."
                 } catch (error: Exception) {
-                    temporary.delete()
                     false to (error.message ?: "Ошибка копирования")
-                } finally {
-                    if (temporary.exists()) temporary.delete()
                 }
             }
             busy = false
