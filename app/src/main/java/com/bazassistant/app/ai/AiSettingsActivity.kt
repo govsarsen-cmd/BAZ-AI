@@ -262,7 +262,7 @@ class AiSettingsActivity : Activity() {
         val targetProvider = selectedProvider
         val credentials = credentialStore.read(targetProvider)
         if (credentials == null) {
-            status.text = "Сначала сохрани API-ключ \${targetProvider.displayName}."
+            status.text = "Сначала сохрани API-ключ ${targetProvider.displayName}."
             return
         }
         val selection = AiProviderSettings.selection(this)
@@ -281,7 +281,7 @@ class AiSettingsActivity : Activity() {
         val answer = StringBuffer()
         val searchEnabled = targetProvider == AiProvider.GEMINI &&
             AiProviderSettings.isGeminiGoogleSearchEnabled(this)
-        status.text = "Проверяю \${targetProvider.displayName} · \${quota.usedToday} запросов сегодня…"
+        status.text = "Проверяю ${targetProvider.displayName} · ${quota.usedToday} запросов сегодня…"
         testCall = try {
             client.stream(
                 provider = targetProvider,
@@ -312,7 +312,7 @@ class AiSettingsActivity : Activity() {
                         val snapshot = answer.toString()
                         runOnUiThread {
                             if (isCurrentTest(currentTestGeneration, targetProvider)) {
-                                status.text = "Google Search: найдено запросов \${searchQueries.size}, источников \${sources.size}.\n\$snapshot"
+                                status.text = "Google Search: найдено запросов ${searchQueries.size}, источников ${sources.size}.\n\$snapshot"
                             }
                         }
                     }
@@ -321,7 +321,7 @@ class AiSettingsActivity : Activity() {
                         val completedAnswer = answer.toString().trim()
                         runOnUiThread {
                             if (!isCurrentTest(currentTestGeneration, targetProvider)) return@runOnUiThread
-                            status.text = "Подключение \${targetProvider.displayName} работает. Ответ: \$completedAnswer\n\${if (searchEnabled) "Google Search был включён для этой проверки." else "Google Search не использовался."}\n\${OpenRouterQuota.status(this@AiSettingsActivity)}"
+                            status.text = "Подключение ${targetProvider.displayName} работает. Ответ: \$completedAnswer\n${if (searchEnabled) "Google Search был включён для этой проверки." else "Google Search не использовался."}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
                             testCall = null
                         }
                     }
