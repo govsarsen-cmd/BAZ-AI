@@ -139,7 +139,7 @@ class AiSettingsActivity : Activity() {
         }
         root.addView(geminiGoogleSearchCheckBox, params(4))
         root.addView(text(
-            "Поиск выполняется на стороне Google. Передавай только несекретные вопросы. Функция выключена по умолчанию, работает только для Gemini и может расходовать отдельную квоту/оплату Google Search.",
+            "Запросы обрабатываются Google. Для показа источников БАЗ получает результат взаимодействия и отправляет запрос на его удаление; правила хранения Google всё равно применяются. Передавай только несекретные вопросы. Поиск выключен по умолчанию и может расходовать отдельную квоту Google Search.",
             12f, false, 2
         ))
 
@@ -289,10 +289,14 @@ class AiSettingsActivity : Activity() {
                         runOnUiThread { if (!isFinishing && !isDestroyed) status.text = answer.toString() }
                     }
 
-                    override fun onGrounding(sources: List<AiGroundingSource>, searchQueries: List<String>) {
+                    override fun onGrounding(
+                        sources: List<AiGroundingSource>,
+                        searchQueries: List<String>,
+                        searchSuggestionsHtml: String?
+                    ) {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                status.text = "Google Search: запросов ${searchQueries.size}, источников ${sources.size}.\n" + answer.toString()
+                                status.text = "Google Search: найдено запросов ${searchQueries.size}, источников ${sources.size}.\n" + answer.toString()
                             }
                         }
                     }
