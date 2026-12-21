@@ -26,7 +26,7 @@ internal object BazModelInstallValidation {
 
     const val VAD_NAME = "silero_vad.int8.onnx"
     const val VAD_MIN_BYTES = 50_000L
-    const val VAD_MAX_BYTES = 5_000_000L
+    const val VAD_MAX_BYTES = 2_000_000L
 
     fun isValidSize(size: Long, minBytes: Long, maxBytes: Long): Boolean =
         size in minBytes..maxBytes
