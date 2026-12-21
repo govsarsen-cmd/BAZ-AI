@@ -344,15 +344,18 @@ class AiProviderClient(context: Context? = null) {
                         }
                     }
 
+                    fun addSearchSuggestionsHtml(html: String) {
+                        if (suggestions.isEmpty() && html.isNotBlank() && html.length <= 8_000) {
+                            suggestions.append(html)
+                        }
+                    }
+
                     fun addSearchSuggestions(array: JSONArray?) {
                         if (array == null || suggestions.isNotEmpty()) return
                         for (index in 0 until array.length()) {
                             val item = array.optJSONObject(index) ?: continue
-                            val html = item.optString("search_suggestions")
-                            if (html.isNotBlank() && html.length <= 8_000) {
-                                suggestions.append(html)
-                                return
-                            }
+                            addSearchSuggestionsHtml(item.optString("search_suggestions"))
+                            if (suggestions.isNotEmpty()) return
                         }
                     }
 
@@ -420,8 +423,10 @@ class AiProviderClient(context: Context? = null) {
                                 }
                                 "google_search_call" ->
                                     addQueries(delta.optJSONArray("queries"))
-                                "google_search_result" ->
+                                "google_search_result" -> {
                                     addSearchSuggestions(delta.optJSONArray("result"))
+                                    addSearchSuggestionsHtml(delta.optString("search_suggestions"))
+                                }
                                 "text_annotation_delta" ->
                                     addCitations(delta.optJSONArray("annotations"))
                             }
