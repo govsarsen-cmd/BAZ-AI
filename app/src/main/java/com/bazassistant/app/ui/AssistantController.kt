@@ -1,5 +1,6 @@
 package com.bazassistant.app.ui
 
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -313,7 +314,7 @@ class AssistantController(
 
         try {
             if (!listening || closed || requestId != requestGeneration.get()) return
-            if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Нет разрешения на запись аудио.")
             }
             vad = Vad(
