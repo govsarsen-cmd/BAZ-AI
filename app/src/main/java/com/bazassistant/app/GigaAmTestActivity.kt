@@ -25,6 +25,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import com.bazassistant.app.ui.BazModelInstallValidation
 import com.bazassistant.app.ui.BazModelFileInstaller
 
@@ -58,9 +59,12 @@ class GigaAmTestActivity : Activity() {
     private lateinit var recognizeButton: Button
 
     @Volatile
-    private var isRecording = false
-    private var audioRecord: AudioRecord? = null
-    private var recordedSamples: FloatArray? = null
+    @Volatile private var isRecording = false
+    @Volatile private var isRecognizing = false
+    @Volatile private var isInstallingFiles = false
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var recordedSamples: FloatArray? = null
+    private val recognitionGeneration = AtomicLong(0L)
     private var recognizer: OfflineRecognizer? = null
     private var pendingStartAfterPermission = false
 
@@ -103,10 +107,11 @@ class GigaAmTestActivity : Activity() {
         root.addView(recognizeButton.withTopMargin(8))
 
         root.addView(makeButton("ОЧИСТИТЬ РЕЗУЛЬТАТ") {
+            recognitionGeneration.incrementAndGet()
             recordedSamples = null
             resultText.text = "Результат появится здесь."
             statusText.text = "Запись очищена из оперативной памяти."
-            recognizeButton.isEnabled = false
+            refreshButtons()
         }.withTopMargin(8))
 
         resultText = makeText("Результат появится здесь.", 17f, palette.primary, true, 18)
@@ -133,7 +138,10 @@ class GigaAmTestActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
+        if (isFinishing || isDestroyed) return
         val uri = data?.data ?: return
+        recognitionGeneration.incrementAndGet()
+        isInstallingFiles = true
         val target = when (requestCode) {
             PICK_MODEL -> modelFile
             PICK_TOKENS -> tokensFile
@@ -144,9 +152,10 @@ class GigaAmTestActivity : Activity() {
         recordButton.isEnabled = false
         recognizeButton.isEnabled = false
 
-        worker.execute {
-            try {
-                val displayName = queryDisplayName(uri).orEmpty()
+        try {
+            worker.execute {
+                try {
+                    val displayName = queryDisplayName(uri).orEmpty()
                 if (requestCode == PICK_MODEL && displayName.isNotBlank() &&
                     !displayName.endsWith(".onnx", ignoreCase = true)) {
                     throw IllegalArgumentException("Выбран не ONNX-файл: $displayName")
@@ -164,17 +173,29 @@ class GigaAmTestActivity : Activity() {
                     }
                 }
 
-                releaseRecognizer()
-                runOnUiThread {
-                    refreshFilesStatus()
-                    statusText.text = "Файл скопирован."
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Не удалось скопировать: ${e.message ?: e.javaClass.simpleName}"
-                    refreshButtons()
+                    releaseRecognizer()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        refreshFilesStatus()
+                        statusText.text = "Файл скопирован."
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        statusText.text = "Не удалось скопировать: ${e.message ?: e.javaClass.simpleName}"
+                        refreshButtons()
+                    }
+                } finally {
+                    isInstallingFiles = false
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) refreshButtons()
+                    }
                 }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            isInstallingFiles = false
+            statusText.text = "Экран тестирования уже закрывается."
+            refreshButtons()
         }
     }
 
@@ -219,10 +240,11 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun refreshButtons() {
-        recordButton.isEnabled = !isRecording
+        val busy = isRecording || isRecognizing || isInstallingFiles
+        recordButton.isEnabled = !busy
         recognizeButton.isEnabled = recordedSamples?.isNotEmpty() == true &&
             BazModelInstallValidation.isModelReady(modelFile) &&
-            BazModelInstallValidation.isTokensReady(tokensFile) && !isRecording
+            BazModelInstallValidation.isTokensReady(tokensFile) && !busy
     }
 
     private fun toggleRecording() {
@@ -301,6 +323,7 @@ class GigaAmTestActivity : Activity() {
             return
         }
 
+        recognitionGeneration.incrementAndGet()
         recordedSamples = null
         val sampleBuffer = FloatArray(SAMPLE_RATE * MAX_RECORD_SECONDS)
         isRecording = true
@@ -338,11 +361,16 @@ class GigaAmTestActivity : Activity() {
                 }
                 recorder.release()
                 if (audioRecord === recorder) audioRecord = null
-                recordedSamples = if (sampleCount > 0) sampleBuffer.copyOf(sampleCount) else null
+                recordedSamples = if (!isFinishing && !isDestroyed && sampleCount > 0) {
+                    sampleBuffer.copyOf(sampleCount)
+                } else {
+                    null
+                }
                 val durationSeconds = sampleCount.toDouble() / SAMPLE_RATE
                 val hitLimit = sampleCount >= sampleBuffer.size
                 val wallCaptureMs = SystemClock.elapsedRealtime() - startedAt
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     recordButton.text = "НАЧАТЬ ЗАПИСЬ ФРАЗЫ"
                     statusText.text = when {
                         captureError != null -> "Ошибка записи: $captureError"
