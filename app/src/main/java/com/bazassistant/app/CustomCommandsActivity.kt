@@ -35,6 +35,11 @@ class CustomCommandsActivity : Activity() {
         refreshList()
     }
 
+    override fun onDestroy() {
+        if (::engine.isInitialized) engine.close()
+        super.onDestroy()
+    }
+
     private fun buildScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
