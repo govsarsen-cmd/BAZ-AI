@@ -489,7 +489,10 @@ class GeminiLiveActivity : ComponentActivity() {
                     player = track
                     track.play()
                 }
-                val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                // Never hold playerLock while waiting for the hardware buffer. Live PCM is
+                // real-time data: if the device is behind, a short chunk may be dropped
+                // rather than freezing the Stop button or blocking teardown on the UI thread.
+                val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
                 if (written < 0) throw IllegalStateException("AudioTrack.write вернул код $written")
             } catch (error: Exception) {
                 if (isCurrentSession(sessionId, webSocket)) {
