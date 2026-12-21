@@ -58,6 +58,10 @@ class LocalCommandEngine(context: Context) {
     private val intentCatalog by lazy {
         runCatching { IntentCatalog.fromAssets(appContext) }.getOrNull()
     }
+    fun shutdown() {
+        appResolver.close()
+    }
+
     private val commandHandlers = CommandHandlerRegistry().apply {
         register("TIMER_START") { match ->
             val seconds = numberParser.parseDurationSeconds(match.slots["duration"] ?: match.normalizedText)
