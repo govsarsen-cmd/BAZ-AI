@@ -31,6 +31,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 import com.bazassistant.app.commands.LocalCommandEngine
 import com.bazassistant.app.performance.PerfMonitor
 import com.bazassistant.app.ui.BazModelInstallValidation
@@ -413,7 +414,7 @@ class VoiceLoopActivity : Activity() {
             input = input,
             target = target,
             maxBytes = BazModelInstallValidation.VAD_MAX_BYTES,
-            validationError = "Размер Silero VAD не соответствует допустимому диапазону 50 КБ–5 МБ.",
+            validationError = "Размер Silero VAD не соответствует допустимому диапазону 50 КБ–2 МБ.",
             validate = validate
         )
     }
@@ -829,20 +830,24 @@ class VoiceLoopActivity : Activity() {
                 listener = object : AiProviderStreamListener {
                     private var firstToken = true
                     override fun onDelta(text: String) {
+                        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
                         if (firstToken) { firstToken = false; PerfMonitor.mark("ai_first_token") }
                         answer.append(text)
                         val partial = answer.toString()
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
+                            if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
                                 interpretationText.text = partial
                             }
                         }
                     }
 
                     override fun onComplete() {
+                        requestFinished.set(true)
+                        clearActiveAiCall(requestId)
+                        finishProcessing(requestId)
                         val fullAnswer = answer.toString().trim()
                         runOnUiThread {
-                            activeAiCall = null
+                            if (requestId != requestGeneration.get()) return@runOnUiThread
                             cancelAiButton.visibility = View.GONE
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             if (fullAnswer.isBlank()) {
@@ -863,8 +868,11 @@ class VoiceLoopActivity : Activity() {
                     }
 
                     override fun onError(message: String) {
+                        requestFinished.set(true)
+                        clearActiveAiCall(requestId)
+                        finishProcessing(requestId)
                         runOnUiThread {
-                            activeAiCall = null
+                            if (requestId != requestGeneration.get()) return@runOnUiThread
                             cancelAiButton.visibility = View.GONE
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
