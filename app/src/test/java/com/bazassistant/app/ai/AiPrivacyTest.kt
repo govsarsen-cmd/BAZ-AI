@@ -8,6 +8,7 @@ class AiPrivacyTest {
     @Test
     fun detectsGoogleAndOtherProviderApiKeys() {
         assertTrue(AiPrivacy.looksSensitive("AIza12345678901234567890123456789012"))
+        assertTrue(AiPrivacy.looksSensitive("AQ.abcdefghijklmnopqrstuvwx"))
         assertTrue(AiPrivacy.looksSensitive("gsk_abcdefghijklmnopqrstuvwx"))
         assertTrue(AiPrivacy.looksSensitive("sk-or-v1-abcdefghijklmnopqrstuv"))
         assertTrue(AiPrivacy.looksSensitive("github_pat_abcdefghijklmnopqrstuv"))
