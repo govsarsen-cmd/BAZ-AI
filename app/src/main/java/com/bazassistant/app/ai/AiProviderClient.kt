@@ -398,8 +398,10 @@ class AiProviderClient(context: Context? = null) {
                         when (step?.optString("type")) {
                             "google_search_call" ->
                                 addQueries(step.optJSONObject("arguments")?.optJSONArray("queries"))
-                            "google_search_result" ->
+                            "google_search_result" -> {
                                 addSearchSuggestions(step.optJSONArray("result"))
+                                addSearchSuggestionsHtml(step.optString("search_suggestions"))
+                            }
                             "model_output" -> {
                                 val content = step.optJSONArray("content")
                                 if (content != null) {
@@ -431,10 +433,38 @@ class AiProviderClient(context: Context? = null) {
                                     addCitations(delta.optJSONArray("annotations"))
                             }
                         }
+                        if (eventType == "interaction.status_update") {
+                            val status = json.optString("status")
+                            if (status == "failed" || status == "cancelled" || status == "incomplete") {
+                                throw IOException("Google Gemini завершил поисковый запрос со статусом: " + status)
+                            }
+                        }
                         if (eventType == "interaction.completed") {
-                            val interactionStatus = json.optJSONObject("interaction")?.optString("status")
+                            val interaction = json.optJSONObject("interaction")
+                            val interactionStatus = interaction?.optString("status")
                             if (interactionStatus == "incomplete" || interactionStatus == "failed") {
                                 throw IOException("Google Gemini завершил ответ не полностью.")
+                            }
+                            val finalSteps = interaction?.optJSONArray("steps")
+                            if (finalSteps != null) {
+                                for (index in 0 until finalSteps.length()) {
+                                    val finalStep = finalSteps.optJSONObject(index) ?: continue
+                                    when (finalStep.optString("type")) {
+                                        "google_search_call" ->
+                                            addQueries(finalStep.optJSONObject("arguments")?.optJSONArray("queries"))
+                                        "google_search_result" -> {
+                                            addSearchSuggestions(finalStep.optJSONArray("result"))
+                                            addSearchSuggestionsHtml(finalStep.optString("search_suggestions"))
+                                        }
+                                        "model_output" -> {
+                                            val content = finalStep.optJSONArray("content") ?: continue
+                                            for (contentIndex in 0 until content.length()) {
+                                                val block = content.optJSONObject(contentIndex) ?: continue
+                                                addCitations(block.optJSONArray("annotations"))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             completed = true
                         }
