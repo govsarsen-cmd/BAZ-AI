@@ -194,8 +194,14 @@ class AiProviderClient(context: Context? = null) {
         activeCalls[call] = listener
         executor.execute {
             try {
-                if (call.isCanceled() || !AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                if (call.isCanceled()) {
                     activeCalls.remove(call)
+                    return@execute
+                }
+                if (!AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                    if (activeCalls.remove(call) != null) {
+                        listener.onError("Облачное согласие отключено до отправки запроса. Ничего не отправлено.")
+                    }
                     return@execute
                 }
                 call.execute().use { response ->
@@ -310,6 +316,8 @@ class AiProviderClient(context: Context? = null) {
                     }
                     listener.onError(message)
                 }
+            } finally {
+                activeCalls.remove(call)
             }
         }
         return call
