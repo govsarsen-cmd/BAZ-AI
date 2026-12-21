@@ -175,7 +175,9 @@ class AiProviderClient(context: Context? = null) {
         }
         messages.put(JSONObject().put("role", "user").put("content", userMessage))
 
-        val tokenLimitField = if (provider == AiProvider.CLOUDFLARE) {
+        val tokenLimitField = if (
+            provider == AiProvider.CLOUDFLARE || provider == AiProvider.GROQ
+        ) {
             "max_completion_tokens"
         } else {
             "max_tokens"
@@ -186,6 +188,16 @@ class AiProviderClient(context: Context? = null) {
             .put("temperature", 0.65)
             .put(tokenLimitField, maxTokens.coerceIn(128, 4096))
             .put("messages", messages)
+
+        if (provider == AiProvider.GROQ && model.startsWith("openai/gpt-oss-")) {
+            // The chat UI only renders final text. Do not spend tokens on a reasoning
+            // stream that would not be displayed; low effort keeps voice replies fast.
+            payload.put("reasoning_effort", "low")
+                .put("include_reasoning", false)
+        } else if (provider == AiProvider.GROQ && model == "qwen/qwen3.8-27b") {
+            // Qwen's instruct mode is the low-latency default for general conversation.
+            payload.put("reasoning_effort", "none")
+        }
 
         if (provider == AiProvider.CLOUDFLARE &&
             model == "@cf/google/gemma-4-26b-a4b-it"
