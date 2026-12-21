@@ -306,6 +306,7 @@ class AiProviderClient(context: Context? = null) {
             .url("https://generativelanguage.googleapis.com/v1beta/interactions")
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
+            .header("Api-Revision", "2026-05-20")
             .header("x-goog-api-key", credentials.apiKey)
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
@@ -506,6 +507,7 @@ class AiProviderClient(context: Context? = null) {
         try {
             val getRequest = Request.Builder()
                 .url(interactionUrl)
+                .header("Api-Revision", "2026-05-20")
                 .header("x-goog-api-key", apiKey)
                 .get()
                 .build()
@@ -579,6 +581,7 @@ class AiProviderClient(context: Context? = null) {
                 .toHttpUrl().newBuilder().addPathSegment(interactionId).build()
             val request = Request.Builder()
                 .url(url)
+                .header("Api-Revision", "2026-05-20")
                 .header("x-goog-api-key", apiKey)
                 .delete()
                 .build()
