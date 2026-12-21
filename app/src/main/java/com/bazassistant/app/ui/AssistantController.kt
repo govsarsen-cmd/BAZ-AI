@@ -255,7 +255,7 @@ class AssistantController(
     fun submitText(text: String) {
         val phrase = text.trim()
         if (phrase.isBlank() || closed) return
-        val textRequestId = ++requestGeneration
+        val textRequestId = requestGeneration.incrementAndGet()
         clearSpeechSequence()
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
@@ -296,7 +296,7 @@ class AssistantController(
         val captureStart = SystemClock.elapsedRealtime()
 
         try {
-            if (!listening || closed || requestId != requestGeneration.get()) return
+            if (!listening || closed || requestId != requestGeneration.get().get()) return
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
@@ -398,7 +398,7 @@ class AssistantController(
             try { vad?.release() } catch (_: Exception) { }
         }
 
-        if (closed || requestId != requestGeneration) return
+        if (closed || requestId != requestGeneration.get()) return
         if (captureError != null) {
             emitError("Ошибка микрофона/VAD: $captureError")
             return
@@ -463,7 +463,7 @@ class AssistantController(
                 stream.release()
             }
 
-            if (closed || requestId != requestGeneration) return
+            if (closed || requestId != requestGeneration.get()) return
             if (recognized.isBlank()) {
                 transition(AssistantUiEvent.Reset)
                 emitState("Не удалось распознать слова. Попробуй ещё раз.")
@@ -480,11 +480,11 @@ class AssistantController(
     }
 
     private fun dispatchRecognizedText(userText: String, requestId: Long) {
-        if (closed || requestId != requestGeneration) return
+        if (closed || requestId != requestGeneration.get()) return
         transition(AssistantUiEvent.LocalCommandStarted)
         emitState("Выполняю локальную команду…")
         val outcome = commandEngine.execute(userText)
-        if (closed || requestId != requestGeneration) return
+        if (closed || requestId != requestGeneration.get()) return
         val savedSpeechRate = appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
             .getFloat("speech_rate", 1.0f).coerceIn(0.5f, 2.5f)
         speechOutput.setSpeechRate(savedSpeechRate)
@@ -498,7 +498,7 @@ class AssistantController(
         transition(AssistantUiEvent.CloudStarted)
         // A newer question supersedes the previous cloud request. Increment the generation
         // before cancellation so any late callback from the old call is ignored.
-        val requestId = ++requestGeneration
+        val requestId = requestGeneration.incrementAndGet()
         activeAiCall?.cancel()
         activeAiCall = null
 
@@ -539,7 +539,7 @@ class AssistantController(
                 userMessage = userText,
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
-                        if (closed || requestId != requestGeneration) return
+                        if (closed || requestId != requestGeneration.get()) return
                         emotionParser.feed(text).forEach { event ->
                             when (event) {
                                 is EmotionTagParser.Event.Text -> answer.append(event.value)
@@ -552,7 +552,7 @@ class AssistantController(
                     }
 
                     override fun onComplete() {
-                        if (closed || requestId != requestGeneration) return
+                        if (closed || requestId != requestGeneration.get()) return
                         activeAiCall = null
                         emotionParser.finish().forEach { event ->
                             when (event) {
@@ -574,15 +574,15 @@ class AssistantController(
                     }
 
                     override fun onError(message: String) {
-                        if (closed || requestId != requestGeneration) return
+                        if (closed || requestId != requestGeneration.get()) return
                         activeAiCall = null
                         deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message")
                     }
                 }
             )
-            if (requestId == requestGeneration.get() && !closed) activeAiCall = request else request.cancel()
+            if (requestId == requestGeneration.get().get() && !closed) activeAiCall = request else request.cancel()
         } catch (error: Exception) {
-            if (requestId == requestGeneration && !closed) {
+            if (requestId == requestGeneration.get() && !closed) {
                 activeAiCall = null
                 deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
             }
@@ -661,7 +661,7 @@ class AssistantController(
     }
 
     fun clearConversation() {
-        requestGeneration += 1
+        requestGeneration.incrementAndGet()
         synchronized(historyLock) { aiHistory.clear() }
         activeAiCall?.cancel()
         activeAiCall = null
