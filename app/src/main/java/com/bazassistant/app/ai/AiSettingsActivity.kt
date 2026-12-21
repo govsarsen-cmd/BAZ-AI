@@ -27,6 +27,7 @@ class AiSettingsActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var bezmezhauDnsCheckBox: CheckBox
     private var testCall: Call? = null
+    private var testQuota: AiQuotaDecision? = null
     private var updatingModels = false
     private var selectedProvider: AiProvider = AiProvider.GROQ
 
@@ -116,6 +117,7 @@ class AiSettingsActivity : Activity() {
         root.addView(makeButton("УДАЛИТЬ ДАННЫЕ ЭТОГО ПРОВАЙДЕРА") {
             testCall?.cancel()
             testCall = null
+            releaseTestQuota()
             credentialStore.clear(selectedProvider)
             keyInput.text?.clear()
             accountIdInput.text?.clear()
@@ -141,6 +143,7 @@ class AiSettingsActivity : Activity() {
                 if (provider == selectedProvider) return
                 testCall?.cancel()
                 testCall = null
+                releaseTestQuota()
                 selectedProvider = provider
                 AiProviderSettings.setProvider(this@AiSettingsActivity, provider)
                 updateModels(provider)
@@ -223,12 +226,15 @@ class AiSettingsActivity : Activity() {
             return
         }
         val selection = AiProviderSettings.selection(this)
+        testCall?.cancel()
+        testCall = null
+        releaseTestQuota()
         val quota = OpenRouterQuota.reserve(this)
         if (!quota.allowed) {
             status.text = quota.message
             return
         }
-        testCall?.cancel()
+        testQuota = quota
         val answer = StringBuilder()
         status.text = "Проверяю ${selectedProvider.displayName} · ${quota.usedToday}/${quota.dailyLimit} запросов сегодня…"
         testCall = try {
@@ -249,6 +255,7 @@ class AiSettingsActivity : Activity() {
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             status.text = "Подключение ${selectedProvider.displayName} работает. Ответ: ${answer.toString().trim()}\n${OpenRouterQuota.status(this@AiSettingsActivity)}"
                             testCall = null
+                            testQuota = null // Successful completion consumes the reservation.
                         }
                     }
 
@@ -257,11 +264,13 @@ class AiSettingsActivity : Activity() {
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             status.text = "$message\nАвтоматический повтор не выполнялся."
                             testCall = null
+                            releaseTestQuota()
                         }
                     }
                 }
             )
         } catch (error: Exception) {
+            releaseTestQuota()
             status.text = error.message ?: "Не удалось начать проверку подключения."
             null
         }
@@ -273,8 +282,14 @@ class AiSettingsActivity : Activity() {
         status.text = "Провайдер: ${selectedProvider.displayName}\nУчётные данные: ${if (saved) "сохранены" else "не заданы"}\nЛимит BAZ: $quota"
     }
 
+    private fun releaseTestQuota() {
+        OpenRouterQuota.release(this, testQuota)
+        testQuota = null
+    }
+
     override fun onDestroy() {
         testCall?.cancel()
+        releaseTestQuota()
         client.shutdown()
         super.onDestroy()
     }

@@ -83,6 +83,7 @@ class VoiceLoopActivity : Activity() {
     private lateinit var aiCredentialStore: AiCredentialStore
     private lateinit var aiProviderClient: AiProviderClient
     private var activeAiCall: Call? = null
+    private var activeAiQuota: com.bazassistant.app.ai.AiQuotaDecision? = null
     private val aiHistory = mutableListOf<AiChatMessage>()
     private lateinit var cancelAiButton: Button
 
@@ -279,6 +280,7 @@ class VoiceLoopActivity : Activity() {
     private fun startListening() {
         activeAiCall?.cancel()
         activeAiCall = null
+        releaseAiQuotaReservation()
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         speechOutput.stop()
         isListening = true
@@ -535,6 +537,7 @@ class VoiceLoopActivity : Activity() {
             return
         }
 
+        activeAiQuota = quota
         val answer = StringBuilder()
         val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
@@ -563,6 +566,7 @@ class VoiceLoopActivity : Activity() {
                         val fullAnswer = answer.toString().trim()
                         runOnUiThread {
                             activeAiCall = null
+                            activeAiQuota = null // Successful completion consumes the reservation.
                             cancelAiButton.visibility = View.GONE
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             if (fullAnswer.isBlank()) {
@@ -585,6 +589,7 @@ class VoiceLoopActivity : Activity() {
                     override fun onError(message: String) {
                         runOnUiThread {
                             activeAiCall = null
+                            releaseAiQuotaReservation()
                             cancelAiButton.visibility = View.GONE
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
@@ -597,6 +602,7 @@ class VoiceLoopActivity : Activity() {
                 }
             )
         } catch (error: Exception) {
+            releaseAiQuotaReservation()
             cancelAiButton.visibility = View.GONE
             val message = error.message ?: "Не удалось запустить запрос к ${provider.displayName}."
             interpretationText.text = message
@@ -607,9 +613,15 @@ class VoiceLoopActivity : Activity() {
         }
     }
 
+    private fun releaseAiQuotaReservation() {
+        OpenRouterQuota.release(this, activeAiQuota)
+        activeAiQuota = null
+    }
+
     private fun cancelAiRequest() {
         activeAiCall?.cancel()
         activeAiCall = null
+        releaseAiQuotaReservation()
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         statusText.text = "Запрос к ИИ отменён."
         interpretationText.text = "Запрос отменён."
@@ -629,6 +641,7 @@ class VoiceLoopActivity : Activity() {
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
         activeAiCall?.cancel()
+        releaseAiQuotaReservation()
         aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()
