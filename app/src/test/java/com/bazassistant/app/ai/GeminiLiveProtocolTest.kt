@@ -1,6 +1,6 @@
 package com.bazassistant.app.ai
 
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,21 +8,22 @@ import org.junit.Test
 
 class GeminiLiveProtocolTest {
     @Test
-    fun usesCurrentlyRecommendedGeminiLiveModel() {
-        assertEquals("models/gemini-live-1", GeminiLiveProtocol.MODEL)
+    fun usesGenerallyAvailableGeminiLiveModel() {
+        assertEquals("models/gemini-3.8-live", GeminiLiveProtocol.MODEL)
     }
 
     @Test
     fun websocketUsesGoogleLiveEndpointAndQueryParameterAuthentication() {
         val key = "test+key/with?reserved=chars"
-        val websocketUrl = GeminiLiveProtocol.websocketUrl(key)
+        val request = Request.Builder().url(GeminiLiveProtocol.websocketUrl(key)).build()
+        val url = request.url
 
-        assertTrue(websocketUrl.startsWith("wss://"))
-        val parsedUrl = websocketUrl.replaceFirst("wss://", "https://").toHttpUrl()
-        assertEquals("generativelanguage.googleapis.com", parsedUrl.host)
-        assertTrue(parsedUrl.encodedPath.endsWith("GenerativeService.BidiGenerateContent"))
-        assertEquals(key, parsedUrl.queryParameter("key"))
-        assertFalse(websocketUrl.contains(key))
+        // OkHttp's newWebSocket performs the WSS upgrade from an HTTPS request URL.
+        assertEquals("https", url.scheme)
+        assertEquals("generativelanguage.googleapis.com", url.host)
+        assertTrue(url.encodedPath.endsWith("GenerativeService.BidiGenerateContent"))
+        assertEquals(key, url.queryParameter("key"))
+        assertFalse(url.toString().contains(key))
     }
 
     @Test
