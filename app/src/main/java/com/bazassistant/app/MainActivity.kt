@@ -768,9 +768,9 @@ class MainActivity : Activity() {
         activeStreamConversationId = conversation.id
         streamingAnswer.clear()
         showConversation(conversation)
-        val history = conversation.messages.dropLast(1).takeLast(12)
-            .filter { it.role == "user" || it.role == "assistant" }
-            .map { AiChatMessage(it.role, it.content) }
+        val history = AiPrivacy.safeHistory(
+            conversation.messages.dropLast(1).map { AiChatMessage(it.role, it.content) }
+        )
 
         activeCall = try {
             aiProviderClient.stream(
