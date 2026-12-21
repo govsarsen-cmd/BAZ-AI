@@ -28,7 +28,7 @@ class ArithmeticExpressionParserTest {
 
     @Test
     fun rejectsOverlongInputAndTooManyTokens() {
-        assertNull(parser.evaluate("1+".repeat(130) + "1"))
+        assertNull(parser.evaluate("1+".repeat(64) + "1"))
         assertNull(parser.evaluate("1".repeat(257)))
     }
 
