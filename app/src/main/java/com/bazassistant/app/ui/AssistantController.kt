@@ -192,14 +192,18 @@ class AssistantController(
                     if (!closed) transition(AssistantUiEvent.ModelMissing)
                     return@execute
                 }
+                // Release the previous native model before loading another one.
+                // Holding two GigaAM sessions at once can exhaust RAM on mid-range phones.
+                val previous = recognizer
+                recognizer = null
+                try { previous?.release() } catch (_: Exception) { }
+                if (closed) return@execute
                 val replacement = createRecognizer()
                 if (closed) {
                     replacement.release()
                     return@execute
                 }
-                val previous = recognizer
                 recognizer = replacement
-                try { previous?.release() } catch (_: Exception) { }
                 transition(AssistantUiEvent.ModelReady)
             } catch (error: Exception) {
                 if (!closed) {
