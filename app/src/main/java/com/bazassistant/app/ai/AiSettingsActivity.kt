@@ -246,6 +246,10 @@ class AiSettingsActivity : Activity() {
     }
 
     private fun testConnection() {
+        if (!AiPrivacy.isCloudTextAllowed(this)) {
+            status.text = "Сначала включи согласие на облачную отправку текста. Без этого проверочный запрос не отправляется."
+            return
+        }
         val credentials = credentialStore.read(selectedProvider)
         if (credentials == null) {
             status.text = "Сначала сохрани API-ключ ${selectedProvider.displayName}."
