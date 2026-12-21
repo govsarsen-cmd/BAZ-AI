@@ -363,9 +363,22 @@ class GeminiLiveActivity : ComponentActivity() {
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (isCurrent(webSocket)) {
-                    setStatus("Получен неподдерживаемый бинарный кадр Live API.")
+                if (!isCurrent(webSocket)) return
+
+                // Gemini Live may transport its JSON ServerMessage in a WebSocket
+                // binary frame. Decode the UTF-8 JSON envelope and route it through
+                // the same parser as text frames; never treat an unknown binary
+                // payload as raw PCM because it has no audio MIME/rate metadata.
+                val decodedFrame = GeminiLiveFrameDecoder.decodeBinaryJsonFrame(bytes.toByteArray())
+                if (decodedFrame == null) {
+                    disconnectLive(
+                        "Gemini Live прислал бинарный кадр неизвестного формата (${bytes.size} байт). " +
+                            "Сессия остановлена для безопасного освобождения микрофона.",
+                        sessionId
+                    )
+                    return
                 }
+                onMessage(webSocket, decodedFrame)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
