@@ -89,6 +89,7 @@ class OpenRouterKeyStore(context: Context) {
         val existing = try {
             getExistingKey()
         } catch (_: Exception) {
+            deleteKeyAlias()
             null
         }
         existing?.let { key ->
