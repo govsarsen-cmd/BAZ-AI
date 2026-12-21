@@ -172,6 +172,7 @@ class AssistantController(
 
     fun startListening() {
         if (closed || listening || captureActive) return
+        val captureRequestId = ++requestGeneration
         if (!hasMicrophonePermission()) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
             emitState("Нужно разрешение на микрофон.")
@@ -206,7 +207,7 @@ class AssistantController(
         try {
             worker.execute {
                 try {
-                    captureVadAndRecognize()
+                    captureVadAndRecognize(captureRequestId)
                 } finally {
                     captureActive = false
                 }
@@ -253,6 +254,7 @@ class AssistantController(
     fun submitText(text: String) {
         val phrase = text.trim()
         if (phrase.isBlank() || closed) return
+        val textRequestId = ++requestGeneration
         clearSpeechSequence()
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
@@ -260,7 +262,7 @@ class AssistantController(
         speechEndedAt = 0L
         textReadyAt = SystemClock.elapsedRealtime()
         post { if (!closed) listener.onTranscript(phrase) }
-        worker.execute { dispatchRecognizedText(phrase) }
+        worker.execute { dispatchRecognizedText(phrase, textRequestId) }
     }
 
     fun cancelRequest() {
@@ -284,7 +286,7 @@ class AssistantController(
         mutableUiState.value = AssistantUiReducer.reduce(mutableUiState.value, event)
     }
 
-    private fun captureVadAndRecognize() {
+    private fun captureVadAndRecognize(requestId: Long) {
         var vad: Vad? = null
         var recorder: AudioRecord? = null
         var speechSamples: FloatArray? = null
@@ -293,7 +295,7 @@ class AssistantController(
         val captureStart = SystemClock.elapsedRealtime()
 
         try {
-            if (!listening || closed) return
+            if (!listening || closed || requestId != requestGeneration) return
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
@@ -395,7 +397,7 @@ class AssistantController(
             try { vad?.release() } catch (_: Exception) { }
         }
 
-        if (closed) return
+        if (closed || requestId != requestGeneration) return
         if (captureError != null) {
             emitError("Ошибка микрофона/VAD: $captureError")
             return
@@ -412,7 +414,7 @@ class AssistantController(
             )
             return
         }
-        recognizeAndDispatch(samples)
+        recognizeAndDispatch(samples, requestId)
     }
 
     private fun createRecognizer(): OfflineRecognizer = OfflineRecognizer(
@@ -429,7 +431,7 @@ class AssistantController(
         )
     )
 
-    private fun recognizeAndDispatch(samples: FloatArray) {
+    private fun recognizeAndDispatch(samples: FloatArray, requestId: Long) {
         try {
             emitState("Распознаю речь локально на GigaAM-v4…")
             var current = recognizer
@@ -460,7 +462,7 @@ class AssistantController(
                 stream.release()
             }
 
-            if (closed) return
+            if (closed || requestId != requestGeneration) return
             if (recognized.isBlank()) {
                 transition(AssistantUiEvent.Reset)
                 emitState("Не удалось распознать слова. Попробуй ещё раз.")
@@ -470,17 +472,18 @@ class AssistantController(
             mutableTranscript.value = recognized
             mutableDebugTimings.value = mutableDebugTimings.value + ("speech_to_text_ms" to (textReadyAt - speechEndedAt).coerceAtLeast(0L))
             post { if (!closed) listener.onTranscript(recognized) }
-            dispatchRecognizedText(recognized)
+            dispatchRecognizedText(recognized, requestId)
         } catch (error: Exception) {
             emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
-    private fun dispatchRecognizedText(userText: String) {
-        if (closed) return
+    private fun dispatchRecognizedText(userText: String, requestId: Long) {
+        if (closed || requestId != requestGeneration) return
         transition(AssistantUiEvent.LocalCommandStarted)
         emitState("Выполняю локальную команду…")
         val outcome = commandEngine.execute(userText)
+        if (closed || requestId != requestGeneration) return
         val savedSpeechRate = appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
             .getFloat("speech_rate", 1.0f).coerceIn(0.5f, 2.5f)
         speechOutput.setSpeechRate(savedSpeechRate)
