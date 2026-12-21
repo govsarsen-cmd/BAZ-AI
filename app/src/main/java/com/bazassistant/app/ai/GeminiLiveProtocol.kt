@@ -7,7 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * The Developer API requires the API key as the "key" URL query parameter.
  */
 internal object GeminiLiveProtocol {
-    const val MODEL = "models/gemini-3.8-live"
+    const val MODEL = "models/gemini-live-1"
     const val INPUT_RATE = 16_000
     const val OUTPUT_RATE = 24_000
     const val INPUT_CHUNK_SAMPLES = 320
