@@ -13,6 +13,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.bazassistant.app.MicTestService
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiCredentialStore
 import com.bazassistant.app.ai.AiPrivacy
@@ -173,6 +174,12 @@ class AssistantController(
 
     fun startListening() {
         if (closed || listening || captureActive) return
+        if (MicTestService.isRunning(appContext)) {
+            val message = "Сначала останови диагностический тест микрофона в режиме разработчика."
+            transition(AssistantUiEvent.Failed(AssistantErrorKind.MICROPHONE, message))
+            emitState(message)
+            return
+        }
         val captureRequestId = requestGeneration.incrementAndGet()
         if (!hasMicrophonePermission()) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
