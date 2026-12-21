@@ -81,6 +81,7 @@ class VoiceLoopActivity : Activity() {
     private var assistantOrb: BazMotionOrbView? = null
 
     @Volatile private var isListening = false
+    @Volatile private var captureActive = false
     @Volatile private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
     private var recognizer: OfflineRecognizer? = null
@@ -434,6 +435,10 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun startListening() {
+        if (captureActive) {
+            statusText.text = "Предыдущая запись ещё завершается. Подожди немного."
+            return
+        }
         activeAiCall?.cancel()
         activeAiCall = null
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
@@ -447,9 +452,27 @@ class VoiceLoopActivity : Activity() {
         statusText.text = "Слушаю… произнеси одну команду и сделай паузу примерно полсекунды."
         transcriptText.text = "Слушаю микрофон…"
         interpretationText.text = "Жду конец фразы по Silero VAD."
-        captureThread = Thread({ captureWithVadAndRecognize() }, "BAZ-Stage4-VoiceLoop").apply {
+        captureActive = true
+        captureThread = Thread({
+            try {
+                captureWithVadAndRecognize()
+            } finally {
+                captureActive = false
+            }
+        }, "BAZ-Stage4-VoiceLoop").apply {
             isDaemon = true
-            start()
+            try {
+                start()
+            } catch (error: Exception) {
+                captureActive = false
+                isListening = false
+                runOnUiThread {
+                    statusText.text = "Не удалось запустить захват микрофона: ${error.message ?: error.javaClass.simpleName}"
+                    listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
+                    listenButton.isEnabled = true
+                    refreshFiles()
+                }
+            }
         }
     }
 
