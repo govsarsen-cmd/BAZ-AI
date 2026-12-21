@@ -628,8 +628,9 @@ class VoiceLoopActivity : Activity() {
         runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
         if (captureError != null) {
-            runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
+                assistantOrb?.setState(BazOrbState.IDLE)
                 statusText.text = "Ошибка микрофона/VAD: $captureError"
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
                 refreshFiles()
@@ -638,6 +639,7 @@ class VoiceLoopActivity : Activity() {
         }
         if (samples == null || samples.size < SAMPLE_RATE / 5) {
             runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
                 assistantOrb?.setState(BazOrbState.IDLE)
                 statusText.text = if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче и сделать паузу." else "Речь не обнаружена. Нажми кнопку и произнеси команду ещё раз."
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
@@ -923,6 +925,7 @@ class VoiceLoopActivity : Activity() {
                 refreshFiles()
             }
         }
+        speechOutput.stop()
         super.onPause()
     }
 
@@ -937,7 +940,6 @@ class VoiceLoopActivity : Activity() {
             try { runningCapture?.join() } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
-        activeAiCall?.cancel()
         commandEngine.shutdown()
         speechOutput.onSpeakingChanged = null
         speechOutput.onUtteranceRequested = null
