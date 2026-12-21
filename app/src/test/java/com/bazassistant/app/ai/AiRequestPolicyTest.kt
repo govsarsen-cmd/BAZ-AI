@@ -52,6 +52,18 @@ class AiRequestPolicyTest {
     }
 
     @Test
+    fun dropsOversizedHistoryEntriesBeforeSensitivePatternScanning() {
+        val history = listOf(
+            AiChatMessage("user", "safe"),
+            AiChatMessage("assistant", "x".repeat(AiRequestPolicy.MAX_HISTORY_MESSAGE_CHARS * 4 + 1))
+        )
+
+        val safe = AiRequestPolicy.sanitizeHistory(history)
+
+        assertEquals(listOf(AiChatMessage("user", "safe")), safe)
+    }
+
+    @Test
     fun keepsLatestMessagesWhenTotalHistoryBudgetIsExhausted() {
         val history = (0..7).map { index ->
             AiChatMessage(if (index % 2 == 0) "user" else "assistant", "[$index]" + "x".repeat(10_000))
