@@ -222,7 +222,7 @@ class GigaAmTestActivity : Activity() {
             }
             if (validateText) {
                 val text = temporary.readText(Charsets.UTF_8)
-                require(text.isNotBlank() && '\\u0000' !in text && text.lineSequence().count() >= 2) {
+                require(text.isNotBlank() && '\u0000' !in text && text.lineSequence().count() >= 2) {
                     "Файл tokens.txt не похож на текстовый словарь модели."
                 }
             }
