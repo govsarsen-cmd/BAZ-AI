@@ -141,7 +141,9 @@ class VoiceLoopActivity : Activity() {
         if (processingOwner.compareAndSet(requestId, 0L)) {
             isProcessing = false
             runOnUiThread {
-                if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) refreshFiles()
+                // Even a stale request must refresh enabled controls after releasing its
+                // own slot; it may not update transcript/status or touch another request.
+                if (!isFinishing && !isDestroyed) refreshFiles()
             }
         }
     }
