@@ -20,7 +20,11 @@ interface AiProviderStreamListener {
     fun onDelta(text: String)
     fun onComplete()
     fun onError(message: String)
-    fun onGrounding(sources: List<AiGroundingSource>, searchQueries: List<String>) = Unit
+    fun onGrounding(
+        sources: List<AiGroundingSource>,
+        searchQueries: List<String>,
+        searchSuggestionsHtml: String? = null
+    ) = Unit
 }
 
 /**
@@ -451,9 +455,13 @@ class AiProviderClient(context: Context? = null) {
                     val metadata = interactionId?.let {
                         fetchGeminiGroundingMetadata(it, credentials.apiKey)
                     }
-                    metadata?.first?.forEach { sourceItem -> sources[sourceItem.url] = sourceItem }
-                    metadata?.second?.forEach(searchQueries::add)
-                    listener.onGrounding(sources.values.toList(), searchQueries.toList())
+                    metadata?.sources?.forEach { sourceItem -> sources[sourceItem.url] = sourceItem }
+                    metadata?.searchQueries?.forEach(searchQueries::add)
+                    listener.onGrounding(
+                        sources.values.toList(),
+                        searchQueries.toList(),
+                        metadata?.searchSuggestionsHtml
+                    )
                 }
                 if (!call.isCanceled()) listener.onComplete()
             } catch (error: Exception) {
@@ -484,11 +492,12 @@ class AiProviderClient(context: Context? = null) {
     private fun fetchGeminiGroundingMetadata(
         interactionId: String,
         apiKey: String
-    ): Pair<List<AiGroundingSource>, List<String>> {
+    ): AiGroundingMetadata {
         val baseUrl = "https://generativelanguage.googleapis.com/v1beta/interactions".toHttpUrl()
         val interactionUrl = baseUrl.newBuilder().addPathSegment(interactionId).build()
         val sources = linkedMapOf<String, AiGroundingSource>()
         val queries = linkedSetOf<String>()
+        val suggestions = StringBuilder()
 
         try {
             val getRequest = Request.Builder()
@@ -512,6 +521,17 @@ class AiProviderClient(context: Context? = null) {
                                         for (index in 0 until foundQueries.length()) {
                                             foundQueries.optString(index).trim()
                                                 .takeIf { it.isNotEmpty() }?.let(queries::add)
+                                        }
+                                    }
+                                }
+                                "google_search_result" -> {
+                                    val results = step.optJSONArray("result") ?: continue
+                                    for (resultIndex in 0 until results.length()) {
+                                        val result = results.optJSONObject(resultIndex) ?: continue
+                                        val html = result.optString("search_suggestions")
+                                        if (html.isNotBlank() && suggestions.length() < 32_000) {
+                                            if (suggestions.isNotEmpty()) suggestions.append("\n")
+                                            suggestions.append(html.take(32_000 - suggestions.length()))
                                         }
                                     }
                                 }
@@ -551,7 +571,11 @@ class AiProviderClient(context: Context? = null) {
                 // Best-effort cleanup; never replace the model response with a cleanup error.
             }
         }
-        return sources.values.toList() to queries.toList()
+        return AiGroundingMetadata(
+            sources = sources.values.toList(),
+            searchQueries = queries.toList(),
+            searchSuggestionsHtml = suggestions.toString().takeIf { it.isNotBlank() }
+        )
     }
 
     fun shutdown() {
