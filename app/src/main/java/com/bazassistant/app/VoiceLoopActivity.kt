@@ -498,6 +498,9 @@ class VoiceLoopActivity : Activity() {
         var sawSpeech = false
         val captureStart = SystemClock.elapsedRealtime()
         try {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Нет разрешения на запись аудио.")
+            }
             val vadConfig = VadModelConfig(
                 sileroVadModelConfig = SileroVadModelConfig(
                     model = vadFile.absolutePath,
