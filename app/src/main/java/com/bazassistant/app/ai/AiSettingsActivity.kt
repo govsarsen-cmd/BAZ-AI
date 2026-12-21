@@ -89,6 +89,10 @@ class AiSettingsActivity : Activity() {
             setBackgroundColor(palette.surface)
         }
         root.addView(accountIdInput, params(4))
+        root.addView(text(
+            "Облачные модели могут тарифицироваться по числу входных и выходных токенов. Особенно проверь цены и лимиты Groq и Cloudflare Workers AI в своём аккаунте; наличие модели в списке не означает бесплатное использование.",
+            11f, false, 4
+        ))
 
         val cloudConsent = CheckBox(this).apply {
             setTextColor(palette.primary)
