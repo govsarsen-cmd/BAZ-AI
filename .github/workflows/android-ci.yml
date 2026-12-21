@@ -20,7 +20,7 @@ permissions:
 # Keep one validation run per source branch. Push and PR events share the same group,
 # so rapid corrective commits do not queue dozens of obsolete Android builds.
 concurrency:
-  group: android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
