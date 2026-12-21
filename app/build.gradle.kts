@@ -40,8 +40,21 @@ kotlin {
 
 
 val emotionSoundResources = layout.buildDirectory.dir("generated/emotionSounds")
+val includeEmotionSoundAssets = providers.gradleProperty("baz.downloadEmotionSounds")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+
 val downloadEmotionSounds by tasks.registering {
     outputs.dir(emotionSoundResources)
+    onlyIf {
+        if (!includeEmotionSoundAssets) {
+            logger.lifecycle(
+                "Emotion sound downloads are disabled for reproducible offline builds. " +
+                    "Use -Pbaz.downloadEmotionSounds=true to include them."
+            )
+        }
+        includeEmotionSoundAssets
+    }
     doLast {
         val rawDir = emotionSoundResources.get().dir("raw").asFile
         rawDir.mkdirs()
