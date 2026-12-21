@@ -27,6 +27,19 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
+    fun redactsLiteralAndUrlEncodedApiKeysFromDiagnostics() {
+        val key = "test+key/with?reserved=chars"
+        val encoded = GeminiLiveProtocol.websocketUrl(key).substringAfter("?key=")
+        val message = "Handshake failed: ${GeminiLiveProtocol.websocketUrl(key)}"
+
+        val redacted = GeminiLiveProtocol.redactApiKey(message, key)
+
+        assertTrue(redacted.contains("[API-ключ скрыт]"))
+        assertFalse(redacted.contains(key))
+        assertFalse(redacted.contains(encoded))
+    }
+
+    @Test
     fun audioWireFormatMatchesLiveApiRequirements() {
         assertEquals(16_000, GeminiLiveProtocol.INPUT_RATE)
         assertEquals(24_000, GeminiLiveProtocol.OUTPUT_RATE)
