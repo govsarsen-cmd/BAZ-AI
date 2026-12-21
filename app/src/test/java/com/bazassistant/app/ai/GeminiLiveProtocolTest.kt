@@ -30,7 +30,7 @@ class GeminiLiveProtocolTest {
     fun audioWireFormatMatchesLiveApiRequirements() {
         assertEquals(16_000, GeminiLiveProtocol.INPUT_RATE)
         assertEquals(24_000, GeminiLiveProtocol.OUTPUT_RATE)
-        assertEquals(320, GeminiLiveProtocol.INPUT_CHUNK_SAMPLES)
+        assertEquals(1_600, GeminiLiveProtocol.INPUT_CHUNK_SAMPLES)
         assertEquals("audio/pcm;rate=16000", GeminiLiveProtocol.INPUT_AUDIO_MIME_TYPE)
     }
 
