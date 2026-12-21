@@ -114,6 +114,7 @@ class MainActivity : Activity() {
         activeCall = null
         aiProviderClient.shutdown()
         speechOutput.shutdown()
+        commandEngine.close()
         super.onDestroy()
     }
 
