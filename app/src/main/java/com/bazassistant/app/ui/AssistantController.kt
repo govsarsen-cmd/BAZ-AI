@@ -174,7 +174,11 @@ class AssistantController(
     }
 
     fun startListening() {
-        if (closed || listening || captureActive) return
+        if (closed || listening) return
+        if (captureActive) {
+            emitState("Предыдущая голосовая операция ещё завершается. Подожди немного.")
+            return
+        }
         if (MicTestService.isRunning(appContext)) {
             val message = "Сначала останови диагностический тест микрофона в режиме разработчика."
             transition(AssistantUiEvent.Failed(AssistantErrorKind.MICROPHONE, message))
@@ -182,6 +186,12 @@ class AssistantController(
             return
         }
         val captureRequestId = requestGeneration.incrementAndGet()
+        // A new voice request supersedes older cloud output immediately, even
+        // when a later permission or model check prevents capture from starting.
+        activeAiCall?.cancel()
+        activeAiCall = null
+        clearSpeechSequence()
+        speechOutput.stop()
         if (!hasMicrophonePermission()) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
             emitState("Нужно разрешение на микрофон.")
@@ -204,10 +214,6 @@ class AssistantController(
             return
         }
 
-        activeAiCall?.cancel()
-        activeAiCall = null
-        clearSpeechSequence()
-        speechOutput.stop()
         listening = true
         mutableUiState.value = AssistantUiState.Listening(0f)
         emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true)
@@ -264,13 +270,21 @@ class AssistantController(
         val phrase = text.trim()
         if (phrase.isBlank() || closed) return
         val textRequestId = requestGeneration.incrementAndGet()
+        // A typed message supersedes an older cloud call and wakes any blocking mic read.
+        activeAiCall?.cancel()
+        activeAiCall = null
+        listening = false
+        try {
+            val current = audioRecord
+            if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
+        } catch (_: Exception) { }
         clearSpeechSequence()
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
         mutableTranscript.value = phrase
         speechEndedAt = 0L
         textReadyAt = SystemClock.elapsedRealtime()
-        post { if (!closed) listener.onTranscript(phrase) }
+        post { if (!closed && textRequestId == requestGeneration.get()) listener.onTranscript(phrase) }
         worker.execute { dispatchRecognizedText(phrase, textRequestId) }
     }
 
