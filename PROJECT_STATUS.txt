@@ -18,6 +18,9 @@ Stage 6 cloud providers:
 - HTTP errors and 429 Retry-After are surfaced; requests are cancellable.
 - No automatic retries and no automatic provider fallback.
 
-Build note:
-- This uploaded ZIP did not include gradle/libs.versions.toml or gradle/wrapper/gradle-wrapper.properties and gradle-wrapper.jar.
-- Therefore the Android Gradle build cannot be run from this archive as supplied. Restore the Gradle version catalog and wrapper files from the user's working copy before building.
+Build and verification:
+- Gradle wrapper, wrapper properties and version catalog are present in this repository.
+- GitHub Actions workflow .github/workflows/android-ci.yml runs JVM unit tests and assembles the debug APK on pushes and pull requests.
+- Provider configuration and cloud-text privacy filtering have JVM unit tests.
+- AI request quota reservations are refunded on failed/cancelled requests; successful requests consume the reservation.
+- CI status is tracked on branch audit/fix-baz-ai-2026-12-21. Do not merge until the workflow completes successfully.
