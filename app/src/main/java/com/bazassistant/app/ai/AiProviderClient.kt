@@ -136,6 +136,7 @@ class AiProviderClient(context: Context? = null) {
 
         val call = http.newCall(requestBuilder.build())
         executor.execute {
+            var interactionId: String? = null
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
@@ -333,7 +334,6 @@ class AiProviderClient(context: Context? = null) {
                     val searchQueries = linkedSetOf<String>()
                     val eventData = StringBuilder()
                     var eventName = ""
-                    var interactionId: String? = null
                     var receivedText = false
                     var completed = false
 
@@ -445,7 +445,10 @@ class AiProviderClient(context: Context? = null) {
                     if (!call.isCanceled() && !completed && eventData.isNotEmpty()) {
                         consumeEvent(eventData.toString())
                     }
-                    if (call.isCanceled()) return@execute
+                    if (call.isCanceled()) {
+                        interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey) }
+                        return@execute
+                    }
                     if (!completed) {
                         throw IOException("Поток Google Gemini оборвался до завершения взаимодействия.")
                     }
@@ -465,6 +468,7 @@ class AiProviderClient(context: Context? = null) {
                 }
                 if (!call.isCanceled()) listener.onComplete()
             } catch (error: Exception) {
+                interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey) }
                 if (!call.isCanceled()) {
                     val message = when (error) {
                         is java.net.SocketTimeoutException ->
@@ -560,22 +564,28 @@ class AiProviderClient(context: Context? = null) {
         } catch (_: Exception) {
             // Search queries streamed earlier remain available even if citation retrieval fails.
         } finally {
-            try {
-                val deleteRequest = Request.Builder()
-                    .url(interactionUrl)
-                    .header("x-goog-api-key", apiKey)
-                    .delete()
-                    .build()
-                http.newCall(deleteRequest).execute().close()
-            } catch (_: Exception) {
-                // Best-effort cleanup; never replace the model response with a cleanup error.
-            }
+            deleteGeminiInteraction(interactionId, apiKey)
         }
         return AiGroundingMetadata(
             sources = sources.values.toList(),
             searchQueries = queries.toList(),
             searchSuggestionsHtml = suggestions.toString().takeIf { it.isNotBlank() }
         )
+    }
+
+    private fun deleteGeminiInteraction(interactionId: String, apiKey: String) {
+        try {
+            val url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+                .toHttpUrl().newBuilder().addPathSegment(interactionId).build()
+            val request = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", apiKey)
+                .delete()
+                .build()
+            http.newCall(request).execute().close()
+        } catch (_: Exception) {
+            // Best-effort cleanup; never replace the model response with a cleanup error.
+        }
     }
 
     fun shutdown() {
