@@ -66,7 +66,12 @@ class AiCredentialStore(context: Context) {
             clear(provider)
             return null
         }
-        val key = getExistingKey(provider) ?: run {
+        val key = try {
+            getExistingKey(provider)
+        } catch (_: Exception) {
+            clear(provider)
+            return null
+        } ?: run {
             clearStoredValue(provider)
             return null
         }
@@ -89,7 +94,9 @@ class AiCredentialStore(context: Context) {
                 AiProviderCredentials(apiKey, accountId)
             }
         } catch (_: Exception) {
-            clearStoredValue(provider)
+            // Remove both the unusable ciphertext and its Keystore alias so the user can
+            // save a fresh credential instead of repeatedly hitting the same decrypt error.
+            clear(provider)
             null
         }
     }
