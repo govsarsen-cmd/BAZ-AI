@@ -94,20 +94,12 @@ val downloadEmotionSounds by tasks.registering {
                 }
 
                 if (!downloaded) {
-                    val fallback = rawDir.listFiles()
-                        ?.firstOrNull { it != target && isValidOgg(it) }
-                    if (fallback != null) {
-                        fallback.copyTo(target, overwrite = true)
-                        logger.warn(
-                            "Could not download $fileName after 3 attempts; using ${fallback.name} as a valid OGG fallback. " +
-                                "Last error: ${lastError?.message}"
-                        )
-                    } else {
-                        throw IllegalStateException(
-                            "Could not download the first emotion audio asset after 3 attempts: $fileName",
-                            lastError
-                        )
-                    }
+                    // Never substitute a different reaction sound: a valid OGG file can
+                    // still be the wrong asset for this emotion and produce misleading UI.
+                    throw IllegalStateException(
+                        "Could not download emotion audio asset after 3 attempts: $fileName",
+                        lastError
+                    )
                 }
             }
             check(isValidOgg(target)) { "Emotion audio asset is missing or invalid: $fileName" }
