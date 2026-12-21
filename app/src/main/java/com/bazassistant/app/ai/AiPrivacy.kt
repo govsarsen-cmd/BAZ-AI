@@ -47,6 +47,6 @@ object AiPrivacy {
         history.asSequence()
             .filter { it.role == "user" || it.role == "assistant" }
             .filterNot { looksSensitive(it.content) }
-            .takeLast(12)
             .toList()
+            .takeLast(12)
 }
