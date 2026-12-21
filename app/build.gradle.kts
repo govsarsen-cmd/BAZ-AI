@@ -116,14 +116,19 @@ val downloadEmotionSounds by tasks.registering {
                                 "Last error: ${lastError?.message}"
                         )
                     } else {
-                        throw IllegalStateException(
-                            "Could not download the first emotion audio asset after 3 attempts: $fileName",
-                            lastError
+                        // Emotion resources are optional and looked up dynamically by name.
+                        // A missing sound disables only that reaction; it must not break APK assembly.
+                        target.delete()
+                        logger.warn(
+                            "Could not download optional emotion asset $fileName after 3 attempts; " +
+                                "that reaction will be skipped. Last error: ${lastError?.message}"
                         )
                     }
                 }
             }
-            check(isValidOgg(target)) { "Emotion audio asset is missing or invalid: $fileName" }
+            if (!isValidOgg(target)) {
+                logger.warn("Optional emotion asset $fileName is unavailable; the app will continue without it.")
+            }
         }
     }
 }
