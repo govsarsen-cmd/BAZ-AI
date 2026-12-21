@@ -737,6 +737,7 @@ class AssistantController(
         // This screen is not a microphone foreground service: stop capture, cloud work,
         // and speech as soon as the Activity leaves the foreground.
         cancelRequest()
+        stopSpeaking()
         emitState("БАЗ приостановлен, пока приложение находится в фоне.")
     }
 
