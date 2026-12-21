@@ -37,12 +37,12 @@ class AiProviderClient(context: Context? = null) {
 
     @Synchronized
     private fun getHttpClient(): OkHttpClient {
-        val dnsEnabled = appContext?.let(AiProviderSettings::isBezmezhauDnsEnabled) ?: false
+        val dnsEnabled = appContext?.let { AiProviderSettings.isBezmezhauDnsEnabled(it) } ?: false
         val current = httpClient
         if (current != null && configuredDnsEnabled == dnsEnabled) return current
 
-        // Cancel calls using the previous resolver. New calls will use the new setting.
-        current?.dispatcher?.cancelAll()
+        // Evict idle connections. In-flight requests may finish with the old resolver;
+        // every new request will use the new setting. Do not silently cancel user requests.
         current?.connectionPool?.evictAll()
 
         val builder = OkHttpClient.Builder()
@@ -83,7 +83,7 @@ class AiProviderClient(context: Context? = null) {
         systemPrompt: String? = null
     ): Call {
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
-        require(credentials.apiKey.length >= 12 && '\\r' !in credentials.apiKey && '\\n' !in credentials.apiKey) {
+        require(credentials.apiKey.length >= 12 && '\r' !in credentials.apiKey && '\n' !in credentials.apiKey) {
             "API-ключ отсутствует или содержит недопустимые символы."
         }
         if (provider.requiresAccountId) {
