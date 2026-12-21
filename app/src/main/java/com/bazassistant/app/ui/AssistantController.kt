@@ -491,14 +491,14 @@ class AssistantController(
         mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
         if (outcome.handled) {
             deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
-        } else requestCloudAnswer(userText)
+        } else requestCloudAnswer(userText, requestId)
     }
 
-    private fun requestCloudAnswer(userText: String) {
+    private fun requestCloudAnswer(userText: String, requestId: Long) {
+        if (closed || requestId != requestGeneration.get()) return
         transition(AssistantUiEvent.CloudStarted)
-        // A newer question supersedes the previous cloud request. Increment the generation
-        // before cancellation so any late callback from the old call is ignored.
-        val requestId = requestGeneration.incrementAndGet()
+        // The request inherits the current voice/text generation. New submissions or
+        // cancellation increment it, making every late callback stale.
         activeAiCall?.cancel()
         activeAiCall = null
 
