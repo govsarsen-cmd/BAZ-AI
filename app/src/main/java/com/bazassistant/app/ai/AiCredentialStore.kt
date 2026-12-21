@@ -133,16 +133,21 @@ class AiCredentialStore(context: Context) {
     }
 
     private fun getOrCreateKey(provider: AiProvider): SecretKey {
-        getExistingKey(provider)?.let { existing ->
+        val existing = try {
+            getExistingKey(provider)
+        } catch (_: Exception) {
+            null
+        }
+        existing?.let { key ->
             val usable = try {
                 Cipher.getInstance(TRANSFORMATION).apply {
-                    init(Cipher.ENCRYPT_MODE, existing)
+                    init(Cipher.ENCRYPT_MODE, key)
                 }
                 true
             } catch (_: Exception) {
                 false
             }
-            if (usable) return existing
+            if (usable) return key
             deleteKeyAlias(provider)
         }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
