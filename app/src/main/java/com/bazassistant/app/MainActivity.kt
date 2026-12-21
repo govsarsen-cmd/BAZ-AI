@@ -790,13 +790,31 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Сначала дождись ответа или отмени текущий запрос.", Toast.LENGTH_SHORT).show()
             return
         }
+
+        // Never persist a message that matches a known secret/PII pattern. The cloud
+        // privacy filter is best-effort, so keep a neutral placeholder in local history.
+        val sensitiveQuery = AiPrivacy.looksSensitive(query)
+        val storedUserText = if (sensitiveQuery) {
+            "[Сообщение скрыто: обнаружены потенциальные личные или секретные данные]"
+        } else {
+            query
+        }
         val conversation = ensureActiveConversation()
         if (appendUser) {
-            conversation.messages.add(BazChatMessage("user", query))
+            conversation.messages.add(BazChatMessage("user", storedUserText))
             if (conversation.title == "Новый диалог") {
-                conversation.title = query.replace("\n", " ").take(36).ifBlank { "Новый диалог" }
+                conversation.title = if (sensitiveQuery) {
+                    "Локальный запрос"
+                } else {
+                    query.replace("\\n", " ").take(36).ifBlank { "Новый диалог" }
+                }
             }
             conversation.updatedAt = System.currentTimeMillis()
+        } else if (sensitiveQuery) {
+            // A retry can reference a previously stored message. Replace that exact
+            // message before persisting so a detected secret is not retained again.
+            val index = conversation.messages.indexOfLast { it.role == "user" && it.content == query }
+            if (index >= 0) conversation.messages[index] = BazChatMessage("user", storedUserText)
         }
         persistConversations()
         hideKeyboard()
@@ -805,6 +823,14 @@ class MainActivity : Activity() {
             showTab(TAB_CHATS)
         } else {
             showConversation(conversation)
+        }
+
+        if (sensitiveQuery) {
+            addAssistantMessage(
+                conversation,
+                "Я не отправил и не сохранил исходный текст: он может содержать личные или секретные данные. Удали такие сведения и повтори вопрос."
+            )
+            return
         }
 
         val localResult = try {
@@ -820,13 +846,6 @@ class MainActivity : Activity() {
             return
         }
 
-        if (AiPrivacy.looksSensitive(query)) {
-            addAssistantMessage(
-                conversation,
-                "Я не отправил этот текст в облако: он может содержать личные или секретные данные. Удали такие сведения и повтори вопрос."
-            )
-            return
-        }
         if (!AiPrivacy.isCloudTextAllowed(this)) {
             addAssistantMessage(
                 conversation,
