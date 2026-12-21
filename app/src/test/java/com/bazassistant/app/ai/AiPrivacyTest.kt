@@ -1,6 +1,6 @@
 package com.bazassistant.app.ai
 
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals\nimport org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,6 +28,26 @@ class AiPrivacyTest {
         assertTrue(AiPrivacy.looksSensitive("у меня медицинский диагноз"))
         assertTrue(AiPrivacy.looksSensitive("мои симптомы усилились"))
         assertTrue(AiPrivacy.looksSensitive("банковский счёт"))
+    }
+
+    @Test
+    fun safeHistoryDropsSensitiveTurnsAndKeepsOnlyChatRoles() {
+        val history = listOf(
+            AiChatMessage("user", "Привет"),
+            AiChatMessage("assistant", "Здравствуйте"),
+            AiChatMessage("user", "мой api_key=abcdef123456"),
+            AiChatMessage("system", "internal system message"),
+            AiChatMessage("assistant", "Чем могу помочь?")
+        )
+
+        assertEquals(
+            listOf(
+                AiChatMessage("user", "Привет"),
+                AiChatMessage("assistant", "Здравствуйте"),
+                AiChatMessage("assistant", "Чем могу помочь?")
+            ),
+            AiPrivacy.safeHistory(history)
+        )
     }
 
     @Test
