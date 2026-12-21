@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
@@ -80,7 +81,9 @@ class VoiceLoopActivity : Activity() {
     private lateinit var listenButton: Button
     private var assistantOrb: BazMotionOrbView? = null
 
+    @Volatile private var screenActive = false
     @Volatile private var isListening = false
+    @Volatile private var captureActive = false
     @Volatile private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
     private var recognizer: OfflineRecognizer? = null
@@ -414,7 +417,7 @@ class VoiceLoopActivity : Activity() {
                 .show()
             return
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (ContextCompat.checkSelfPermission(this@VoiceLoopActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingStartAfterPermission = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
             return
@@ -433,7 +436,20 @@ class VoiceLoopActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        screenActive = true
+    }
+
     private fun startListening() {
+        if (captureActive) {
+            statusText.text = "Предыдущая запись ещё завершается. Подожди немного."
+            return
+        }
+        if (MicTestService.isRunning(this)) {
+            statusText.text = "Сначала останови диагностический тест микрофона в режиме разработчика."
+            return
+        }
         activeAiCall?.cancel()
         activeAiCall = null
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
@@ -447,9 +463,27 @@ class VoiceLoopActivity : Activity() {
         statusText.text = "Слушаю… произнеси одну команду и сделай паузу примерно полсекунды."
         transcriptText.text = "Слушаю микрофон…"
         interpretationText.text = "Жду конец фразы по Silero VAD."
-        captureThread = Thread({ captureWithVadAndRecognize() }, "BAZ-Stage4-VoiceLoop").apply {
+        captureActive = true
+        captureThread = Thread({
+            try {
+                captureWithVadAndRecognize()
+            } finally {
+                captureActive = false
+            }
+        }, "BAZ-Stage4-VoiceLoop").apply {
             isDaemon = true
-            start()
+            try {
+                start()
+            } catch (error: Exception) {
+                captureActive = false
+                isListening = false
+                runOnUiThread {
+                    statusText.text = "Не удалось запустить захват микрофона: ${error.message ?: error.javaClass.simpleName}"
+                    listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
+                    listenButton.isEnabled = true
+                    refreshFiles()
+                }
+            }
         }
     }
 
@@ -469,6 +503,9 @@ class VoiceLoopActivity : Activity() {
         var sawSpeech = false
         val captureStart = SystemClock.elapsedRealtime()
         try {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Нет разрешения на запись аудио.")
+            }
             val vadConfig = VadModelConfig(
                 sileroVadModelConfig = SileroVadModelConfig(
                     model = vadFile.absolutePath,
@@ -571,7 +608,7 @@ class VoiceLoopActivity : Activity() {
 
         runOnUiThread { assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || !screenActive) return
         if (captureError != null) {
             runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
@@ -634,6 +671,9 @@ class VoiceLoopActivity : Activity() {
             } finally {
                 stream.release()
             }
+            // Do not execute a recognized command or start a cloud request after
+            // this screen has lost foreground focus.
+            if (!screenActive || isFinishing || isDestroyed) return
             if (returnTranscriptOnly) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && result.isNotBlank()) {
@@ -679,7 +719,7 @@ class VoiceLoopActivity : Activity() {
     private fun requestAiAnswer(userText: String) {
         activeAiCall?.cancel()
         activeAiCall = null
-        if (!::cancelAiButton.isInitialized) return
+        if (!::cancelAiButton.isInitialized || !screenActive || isFinishing || isDestroyed) return
 
         if (AiPrivacy.looksSensitive(userText)) {
             cancelAiButton.visibility = View.GONE
@@ -730,7 +770,7 @@ class VoiceLoopActivity : Activity() {
         }
 
         val answer = StringBuilder()
-        val historySnapshot = aiHistory.takeLast(12).toList()
+        val historySnapshot = AiPrivacy.safeHistory(aiHistory)
         cancelAiButton.visibility = View.VISIBLE
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
         statusText.text = "Запрос отправлен · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён. Автоматических повторов и переключения провайдера нет."
@@ -751,7 +791,7 @@ class VoiceLoopActivity : Activity() {
                         answer.append(text)
                         val partial = answer.toString()
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
+                            if (!isFinishing && !isDestroyed && screenActive) {
                                 interpretationText.text = partial
                             }
                         }
@@ -762,7 +802,7 @@ class VoiceLoopActivity : Activity() {
                         runOnUiThread {
                             activeAiCall = null
                             cancelAiButton.visibility = View.GONE
-                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (isFinishing || isDestroyed || !screenActive) return@runOnUiThread
                             if (fullAnswer.isBlank()) {
                                 val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
                                 interpretationText.text = message
@@ -784,7 +824,7 @@ class VoiceLoopActivity : Activity() {
                         runOnUiThread {
                             activeAiCall = null
                             cancelAiButton.visibility = View.GONE
-                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (isFinishing || isDestroyed || !screenActive) return@runOnUiThread
                             val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
                             interpretationText.text = "$message\n\n$fallback"
                             lastSpeechText = fallback
@@ -813,8 +853,12 @@ class VoiceLoopActivity : Activity() {
         interpretationText.text = "Запрос отменён."
     }
     override fun onPause() {
-        // A button-activated listening session must not continue after the screen is left.
+        // This legacy developer screen is also screen-bound: stop capture, cloud calls,
+        // and speech output when another Activity or app takes focus.
+        screenActive = false
         if (isListening) stopListeningByUser()
+        cancelAiRequest()
+        speechOutput.stop()
         super.onPause()
     }
 
@@ -833,6 +877,7 @@ class VoiceLoopActivity : Activity() {
         aiProviderClient.shutdown()
         worker.shutdown()
         speechOutput.shutdown()
+        commandEngine.close()
 
         super.onDestroy()
     }

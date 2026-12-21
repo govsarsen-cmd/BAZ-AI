@@ -1,6 +1,7 @@
 package com.bazassistant.app
 
 import android.animation.ArgbEvaluator
+import android.annotation.SuppressLint
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -70,7 +71,11 @@ object BazMotion {
             .start()
     }
 
-    /** Adds subtle press feedback without consuming the view's click event. */
+    /**
+     * Adds visual-only press feedback. The listener deliberately returns false so
+     * View's existing click/performClick path remains responsible for accessibility.
+     */
+    @SuppressLint("ClickableViewAccessibility")
     fun bindPressFeedback(view: View) {
         view.setOnTouchListener { target, event ->
             if (!animationsEnabled()) return@setOnTouchListener false

@@ -1,15 +1,19 @@
 name: Android build check
 
 on:
+  workflow_dispatch:
   pull_request:
     branches:
       - main
       - feature/device-control-center
+      - feature/premium-redesign-with-developer-mode
   push:
     branches:
       - feature/extensible-local-command-engine
       - feature/device-control-center
       - feature/premium-redesign-with-developer-mode
+      - fix/gemini-reliability-2026-12-21
+      - audit/full-code-review-2026-12-21
 
 permissions:
   contents: read
@@ -17,9 +21,16 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Record source revision
+        run: git rev-parse HEAD
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -38,13 +49,27 @@ jobs:
           gradle-version: '9.6.0'
 
       - name: Run unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Compile debug Kotlin
-        run: gradle --no-daemon :app:compileDebugKotlin
+        run: ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin
+
+      - name: Run Android lint
+        run: ./gradlew --no-daemon --stacktrace :app:lintDebug
+
+      - name: Upload Android lint report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: BAZ-lint-report
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.sarif
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Assemble debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v6

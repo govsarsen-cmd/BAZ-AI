@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import androidx.core.content.ContextCompat
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -37,6 +38,18 @@ class MicTestService : Service() {
         private const val SAMPLE_RATE = 16_000
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 9L * 60L * 60L * 1000L
+        private const val MAX_HEARTBEAT_AGE_MS = 3L * 60L * 1000L
+
+        /** Ignore stale persisted state if Android killed the service without onDestroy. */
+        fun isRunning(context: Context): Boolean {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(PREF_RUNNING, false)) return false
+            val heartbeat = prefs.getLong(PREF_LAST_HEARTBEAT, 0L)
+            val age = System.currentTimeMillis() - heartbeat
+            val fresh = heartbeat > 0L && age <= MAX_HEARTBEAT_AGE_MS
+            if (!fresh) prefs.edit().putBoolean(PREF_RUNNING, false).apply()
+            return fresh
+        }
     }
 
     @Volatile
@@ -77,7 +90,7 @@ class MicTestService : Service() {
     private fun startAsForeground() {
         createNotificationChannel()
         val notification = buildNotification("Микрофонный тест активен. Аудио не сохраняется.")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
@@ -90,6 +103,9 @@ class MicTestService : Service() {
 
     private fun startCaptureIfNeeded() {
         if (isCapturing) return
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Нет разрешения на запись аудио.")
+        }
 
         val minBufferBytes = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
@@ -114,10 +130,16 @@ class MicTestService : Service() {
             throw IllegalStateException("AudioRecord did not initialize")
         }
 
-        recorder.startRecording()
-        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            recorder.release()
-            throw IllegalStateException("AudioRecord did not enter RECORDSTATE_RECORDING")
+        try {
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("AudioRecord did not enter RECORDSTATE_RECORDING")
+            }
+        } catch (error: Exception) {
+            // The recorder is not assigned to the service field until startup succeeds.
+            // Release the local instance here so a failed start cannot leak the mic resource.
+            runCatching { recorder.release() }
+            throw error
         }
 
         audioRecord = recorder

@@ -1,5 +1,6 @@
 package com.bazassistant.app.ui
 
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.bazassistant.app.MicTestService
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiCredentialStore
 import com.bazassistant.app.ai.AiPrivacy
@@ -35,6 +37,7 @@ import okhttp3.Call
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 /**
@@ -90,7 +93,7 @@ class AssistantController(
     @Volatile private var speechEndedAt = 0L
     @Volatile private var textReadyAt = 0L
     @Volatile private var answerReadyAtElapsed = 0L
-    @Volatile private var requestGeneration = 0L
+    private val requestGeneration = AtomicLong(0L)
 
     // These paths deliberately match GigaAmTestActivity and VoiceLoopActivity.
     private val modelFile = File(appContext.filesDir, "models/gigaam-v4/model.int8.onnx")
@@ -98,6 +101,7 @@ class AssistantController(
     private val vadFile = File(appContext.filesDir, "models/gigaam-v4/silero_vad.int8.onnx")
 
     @Volatile private var listening = false
+    @Volatile private var captureActive = false
     @Volatile private var closed = false
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var activeAiCall: Call? = null
@@ -171,6 +175,23 @@ class AssistantController(
 
     fun startListening() {
         if (closed || listening) return
+        if (captureActive) {
+            emitState("Предыдущая голосовая операция ещё завершается. Подожди немного.")
+            return
+        }
+        if (MicTestService.isRunning(appContext)) {
+            val message = "Сначала останови диагностический тест микрофона в режиме разработчика."
+            transition(AssistantUiEvent.Failed(AssistantErrorKind.MICROPHONE, message))
+            emitState(message)
+            return
+        }
+        val captureRequestId = requestGeneration.incrementAndGet()
+        // A new voice request supersedes older cloud output immediately, even
+        // when a later permission or model check prevents capture from starting.
+        activeAiCall?.cancel()
+        activeAiCall = null
+        clearSpeechSequence()
+        speechOutput.stop()
         if (!hasMicrophonePermission()) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
             emitState("Нужно разрешение на микрофон.")
@@ -193,17 +214,21 @@ class AssistantController(
             return
         }
 
-        activeAiCall?.cancel()
-        activeAiCall = null
-        clearSpeechSequence()
-        speechOutput.stop()
         listening = true
         mutableUiState.value = AssistantUiState.Listening(0f)
         emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true)
         post { listener.onTranscript("Ожидаю речь…") }
+        captureActive = true
         try {
-            worker.execute { captureVadAndRecognize() }
+            worker.execute {
+                try {
+                    captureVadAndRecognize(captureRequestId)
+                } finally {
+                    captureActive = false
+                }
+            }
         } catch (_: Exception) {
+            captureActive = false
             listening = false
             emitState("Не удалось запустить голосовой поток.")
         }
@@ -244,32 +269,56 @@ class AssistantController(
     fun submitText(text: String) {
         val phrase = text.trim()
         if (phrase.isBlank() || closed) return
+        val textRequestId = requestGeneration.incrementAndGet()
+        // A typed message supersedes an older cloud call and wakes any blocking mic read.
+        activeAiCall?.cancel()
+        activeAiCall = null
+        listening = false
+        try {
+            val current = audioRecord
+            if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
+        } catch (_: Exception) { }
         clearSpeechSequence()
         speechOutput.stop()
         transition(AssistantUiEvent.LocalCommandStarted)
         mutableTranscript.value = phrase
         speechEndedAt = 0L
         textReadyAt = SystemClock.elapsedRealtime()
-        post { if (!closed) listener.onTranscript(phrase) }
-        worker.execute { dispatchRecognizedText(phrase) }
+        post { if (!closed && textRequestId == requestGeneration.get()) listener.onTranscript(phrase) }
+        worker.execute { dispatchRecognizedText(phrase, textRequestId) }
     }
 
     fun cancelRequest() {
-        requestGeneration += 1
+        requestGeneration.incrementAndGet()
         activeAiCall?.cancel()
         activeAiCall = null
+        listening = false
+        // AudioRecord.read uses READ_BLOCKING; changing the flag alone does not wake
+        // the capture thread. Stop the recorder so cancellation really releases it.
+        try {
+            val current = audioRecord
+            if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
+        } catch (_: Exception) { }
         clearSpeechSequence()
         speechOutput.stop()
-        listening = false
         transition(AssistantUiEvent.Reset)
         emitState("Запрос отменён.")
+    }
+
+    fun cancelCloudRequest() {
+        if (mutableUiState.value !is AssistantUiState.AskingCloud) return
+        requestGeneration.incrementAndGet()
+        activeAiCall?.cancel()
+        activeAiCall = null
+        transition(AssistantUiEvent.Reset)
+        emitState("Облачный запрос остановлен: согласие отключено.")
     }
 
     private fun transition(event: AssistantUiEvent) {
         mutableUiState.value = AssistantUiReducer.reduce(mutableUiState.value, event)
     }
 
-    private fun captureVadAndRecognize() {
+    private fun captureVadAndRecognize(requestId: Long) {
         var vad: Vad? = null
         var recorder: AudioRecord? = null
         var speechSamples: FloatArray? = null
@@ -278,6 +327,10 @@ class AssistantController(
         val captureStart = SystemClock.elapsedRealtime()
 
         try {
+            if (!listening || closed || requestId != requestGeneration.get()) return
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Нет разрешения на запись аудио.")
+            }
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
@@ -343,7 +396,7 @@ class AssistantController(
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
-                            emitState("Речь обнаружена. Жду окончания фразы…", true)
+                            emitState("Речь обнаружена. Жду окончания фразы…", true, requestId)
                         }
                         if (!vad.empty()) {
                             val segment = vad.front()
@@ -379,9 +432,9 @@ class AssistantController(
             try { vad?.release() } catch (_: Exception) { }
         }
 
-        if (closed) return
+        if (closed || requestId != requestGeneration.get()) return
         if (captureError != null) {
-            emitError("Ошибка микрофона/VAD: $captureError")
+            emitError("Ошибка микрофона/VAD: $captureError", requestId)
             return
         }
         speechEndedAt = SystemClock.elapsedRealtime()
@@ -392,11 +445,12 @@ class AssistantController(
             emitState(
                 if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче."
                 else "Речь не обнаружена. Нажми кнопку и повтори.",
-                false
+                false,
+                requestId
             )
             return
         }
-        recognizeAndDispatch(samples)
+        recognizeAndDispatch(samples, requestId)
     }
 
     private fun createRecognizer(): OfflineRecognizer = OfflineRecognizer(
@@ -413,9 +467,9 @@ class AssistantController(
         )
     )
 
-    private fun recognizeAndDispatch(samples: FloatArray) {
+    private fun recognizeAndDispatch(samples: FloatArray, requestId: Long) {
         try {
-            emitState("Распознаю речь локально на GigaAM-v4…")
+            emitState("Распознаю речь локально на GigaAM-v4…", requestId = requestId)
             var current = recognizer
             if (current == null) {
                 current = OfflineRecognizer(
@@ -444,52 +498,53 @@ class AssistantController(
                 stream.release()
             }
 
-            if (closed) return
+            if (closed || requestId != requestGeneration.get()) return
             if (recognized.isBlank()) {
                 transition(AssistantUiEvent.Reset)
-                emitState("Не удалось распознать слова. Попробуй ещё раз.")
+                emitState("Не удалось распознать слова. Попробуй ещё раз.", requestId = requestId)
                 return
             }
             textReadyAt = SystemClock.elapsedRealtime()
             mutableTranscript.value = recognized
             mutableDebugTimings.value = mutableDebugTimings.value + ("speech_to_text_ms" to (textReadyAt - speechEndedAt).coerceAtLeast(0L))
-            post { if (!closed) listener.onTranscript(recognized) }
-            dispatchRecognizedText(recognized)
+            post { if (!closed && requestId == requestGeneration.get()) listener.onTranscript(recognized) }
+            dispatchRecognizedText(recognized, requestId)
         } catch (error: Exception) {
-            emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}")
+            if (!closed && requestId == requestGeneration.get()) {
+                emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}", requestId)
+            }
         }
     }
 
-    private fun dispatchRecognizedText(userText: String) {
-        if (closed) return
+    private fun dispatchRecognizedText(userText: String, requestId: Long) {
+        if (closed || requestId != requestGeneration.get()) return
         transition(AssistantUiEvent.LocalCommandStarted)
-        emitState("Выполняю локальную команду…")
+        emitState("Выполняю локальную команду…", requestId = requestId)
         val outcome = commandEngine.execute(userText)
+        if (closed || requestId != requestGeneration.get()) return
         val savedSpeechRate = appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
             .getFloat("speech_rate", 1.0f).coerceIn(0.5f, 2.5f)
         speechOutput.setSpeechRate(savedSpeechRate)
         mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
         if (outcome.handled) {
-            deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
-        } else requestCloudAnswer(userText)
+            deliverAnswer(outcome.speechText.ifBlank { outcome.displayText }, requestId = requestId)
+        } else requestCloudAnswer(userText, requestId)
     }
 
-    private fun requestCloudAnswer(userText: String) {
+    private fun requestCloudAnswer(userText: String, requestId: Long) {
+        if (closed || requestId != requestGeneration.get()) return
         transition(AssistantUiEvent.CloudStarted)
-        // A newer question supersedes the previous cloud request. Increment the generation
-        // before cancellation so any late callback from the old call is ignored.
-        val requestId = ++requestGeneration
+        // The request inherits the current voice/text generation. New submissions or
+        // cancellation increment it, making every late callback stale.
         activeAiCall?.cancel()
         activeAiCall = null
 
-        val sensitiveContext = AiPrivacy.looksSensitive(userText) ||
-            synchronized(historyLock) { aiHistory.any { AiPrivacy.looksSensitive(it.content) } }
-        if (sensitiveContext) {
-            deliverAnswer("В запросе или истории диалога могут быть личные или секретные данные. Я не отправил их в облако.")
+        if (AiPrivacy.looksSensitive(userText)) {
+            deliverAnswer("В запросе могут быть личные или секретные данные. Я не отправил его в облако.", requestId = requestId)
             return
         }
         if (!AiPrivacy.isCloudTextAllowed(appContext)) {
-            deliverAnswer("Локальная команда не найдена. Облачный ИИ выключен: разреши отправку текста в настройках приватности, если хочешь использовать его.")
+            deliverAnswer("Локальная команда не найдена. Облачный ИИ выключен: разреши отправку текста в настройках приватности, если хочешь использовать его.", requestId = requestId)
             return
         }
 
@@ -497,21 +552,21 @@ class AssistantController(
         val provider: AiProvider = selection.provider
         val credentials = try { credentialsStore.read(provider) } catch (_: Exception) { null }
         if (credentials == null) {
-            deliverAnswer("Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него.")
+            deliverAnswer("Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него.", requestId = requestId)
             return
         }
 
         val quota = OpenRouterQuota.reserve(appContext)
         if (!quota.allowed) {
-            deliverAnswer(quota.message)
+            deliverAnswer(quota.message, requestId = requestId)
             return
         }
 
         val answer = StringBuilder()
         val emotionParser = EmotionTagParser()
         val emotionEffects = mutableListOf<String>()
-        val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
-        emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.")
+        val history = synchronized(historyLock) { AiPrivacy.safeHistory(aiHistory) }
+        emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.", requestId = requestId)
         try {
             val request = aiClient.stream(
                 provider = provider,
@@ -521,7 +576,7 @@ class AssistantController(
                 userMessage = userText,
                 listener = object : AiProviderStreamListener {
                     override fun onDelta(text: String) {
-                        if (closed || requestId != requestGeneration) return
+                        if (closed || requestId != requestGeneration.get()) return
                         emotionParser.feed(text).forEach { event ->
                             when (event) {
                                 is EmotionTagParser.Event.Text -> answer.append(event.value)
@@ -530,11 +585,11 @@ class AssistantController(
                         }
                         val partial = answer.toString()
                         mutableAnswer.value = partial
-                        post { if (!closed) listener.onAnswer(partial) }
+                        post { if (!closed && requestId == requestGeneration.get()) listener.onAnswer(partial) }
                     }
 
                     override fun onComplete() {
-                        if (closed || requestId != requestGeneration) return
+                        if (closed || requestId != requestGeneration.get()) return
                         activeAiCall = null
                         emotionParser.finish().forEach { event ->
                             when (event) {
@@ -544,7 +599,7 @@ class AssistantController(
                         }
                         val fullAnswer = answer.toString().trim()
                         if (fullAnswer.isBlank()) {
-                            deliverAnswer("ИИ вернул пустой ответ. Попробуй переформулировать вопрос.")
+                            deliverAnswer("ИИ вернул пустой ответ. Попробуй переформулировать вопрос.", requestId = requestId)
                             return
                         }
                         synchronized(historyLock) {
@@ -552,29 +607,33 @@ class AssistantController(
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
                         }
-                        deliverAnswer(fullAnswer, emotionEffects.toList())
+                        deliverAnswer(fullAnswer, emotionEffects.toList(), requestId)
                     }
 
                     override fun onError(message: String) {
-                        if (closed || requestId != requestGeneration) return
+                        if (closed || requestId != requestGeneration.get()) return
                         activeAiCall = null
-                        deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message")
+                        deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message", requestId = requestId)
                     }
                 }
             )
-            if (requestId == requestGeneration && !closed) activeAiCall = request else request.cancel()
+            if (requestId == requestGeneration.get() && !closed) activeAiCall = request else request.cancel()
         } catch (error: Exception) {
-            if (requestId == requestGeneration && !closed) {
+            if (requestId == requestGeneration.get() && !closed) {
                 activeAiCall = null
-                deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
+                deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.", requestId = requestId)
             }
         }
     }
 
-    private fun deliverAnswer(text: String, emotionEffects: List<String> = emptyList()) {
-        if (closed) return
+    private fun deliverAnswer(
+        text: String,
+        emotionEffects: List<String> = emptyList(),
+        requestId: Long? = null
+    ) {
+        if (closed || (requestId != null && requestId != requestGeneration.get())) return
         post {
-            if (closed) return@post
+            if (closed || (requestId != null && requestId != requestGeneration.get())) return@post
             mutableAnswer.value = text
             listener.onAnswer(text)
             listener.onState("Готово · ${speechOutput.engineLabel}")
@@ -643,18 +702,23 @@ class AssistantController(
     }
 
     fun clearConversation() {
-        requestGeneration += 1
+        requestGeneration.incrementAndGet()
         synchronized(historyLock) { aiHistory.clear() }
         activeAiCall?.cancel()
         activeAiCall = null
         emitState("Контекст разговора очищен.")
     }
 
-    private fun emitState(text: String, isListening: Boolean = false) {
-        post { if (!closed) listener.onState(text, isListening) }
+    private fun emitState(text: String, isListening: Boolean = false, requestId: Long? = null) {
+        post {
+            if (!closed && (requestId == null || requestId == requestGeneration.get())) {
+                listener.onState(text, isListening)
+            }
+        }
     }
 
-    private fun emitError(text: String) {
+    private fun emitError(text: String, requestId: Long? = null) {
+        if (closed || (requestId != null && requestId != requestGeneration.get())) return
         val kind = when {
             text.contains("ASR", ignoreCase = true) -> AssistantErrorKind.ASR
             text.contains("микрофон", ignoreCase = true) || text.contains("VAD", ignoreCase = true) -> AssistantErrorKind.MICROPHONE
@@ -662,7 +726,7 @@ class AssistantController(
         }
         transition(AssistantUiEvent.Failed(kind, text))
         post {
-            if (!closed) {
+            if (!closed && (requestId == null || requestId == requestGeneration.get())) {
                 listener.onError(text)
                 listener.onState(text, false)
             }
@@ -688,6 +752,7 @@ class AssistantController(
         } catch (_: Exception) { }
         activeAiCall?.cancel()
         activeAiCall = null
+        commandEngine.close()
         clearSpeechSequence()
         speechOutput.onSpeakingChanged = null
         speechOutput.shutdown()

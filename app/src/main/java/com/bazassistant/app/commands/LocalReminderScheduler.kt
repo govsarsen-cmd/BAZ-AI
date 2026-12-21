@@ -32,8 +32,12 @@ class LocalReminderScheduler(context: Context) {
         }
         val reminder = LocalReminder(id, message, System.currentTimeMillis() + seconds * 1_000L)
         reminders += reminder
+        if (!schedule(appContext, reminder)) {
+            reminders.removeAll { it.id == reminder.id }
+            LocalReminderRepository.save(appContext, reminders)
+            return null
+        }
         LocalReminderRepository.save(appContext, reminders)
-        schedule(appContext, reminder)
         return reminder
     }
 
@@ -56,8 +60,8 @@ class LocalReminderScheduler(context: Context) {
         private const val MAX_MESSAGE_LENGTH = 180
         private const val MAX_DELAY_SECONDS = 24L * 60L * 60L
 
-        internal fun schedule(context: Context, reminder: LocalReminder) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        internal fun schedule(context: Context, reminder: LocalReminder): Boolean {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
             val intent = Intent(context, ReminderReceiver::class.java)
                 .setAction(ACTION_FIRE)
                 .putExtra(EXTRA_ID, reminder.id)
@@ -67,11 +71,17 @@ class LocalReminderScheduler(context: Context) {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                reminder.triggerAtMillis,
-                pending
-            )
+            return try {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    reminder.triggerAtMillis,
+                    pending
+                )
+                true
+            } catch (_: Exception) {
+                pending.cancel()
+                false
+            }
         }
 
         internal fun cancelAlarm(context: Context, id: Int) {

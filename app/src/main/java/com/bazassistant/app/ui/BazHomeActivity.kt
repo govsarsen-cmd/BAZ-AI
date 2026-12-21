@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,7 +106,34 @@ class BazHomeActivity : ComponentActivity() {
                 })
             }
             LaunchedEffect(controller) { status = controller.modelStatus() }
-            DisposableEffect(controller) { onDispose { controller.close() } }
+            DisposableEffect(controller) {
+                val lifecycle = this@BazHomeActivity.lifecycle
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_PAUSE) {
+                        // This screen does not run a foreground microphone service.
+                        // Stop capture and pending cloud/TTS work when the app leaves it.
+                        controller.cancelRequest()
+                    }
+                }
+                lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycle.removeObserver(observer)
+                    controller.close()
+                }
+            }
+
+            DisposableEffect(this@BazHomeActivity) {
+                val privacyPrefs = getSharedPreferences(AiPrivacy.PREFS, MODE_PRIVATE)
+                val consentListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == AiPrivacy.KEY_ALLOW_CLOUD_TEXT) {
+                        cloudAllowed = AiPrivacy.isCloudTextAllowed(this@BazHomeActivity)
+                    }
+                }
+                privacyPrefs.registerOnSharedPreferenceChangeListener(consentListener)
+                onDispose {
+                    privacyPrefs.unregisterOnSharedPreferenceChangeListener(consentListener)
+                }
+            }
 
             val pipelineState by controller.uiState.collectAsState()
             LaunchedEffect(pipelineState) {
@@ -167,6 +196,7 @@ class BazHomeActivity : ComponentActivity() {
                     onCloudAllowed = {
                         cloudAllowed = it
                         AiPrivacy.setCloudTextAllowed(this, it)
+                        if (!it) controller.cancelCloudRequest()
                     },
                     status = status,
                     transcript = transcript,

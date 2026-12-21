@@ -26,6 +26,7 @@ class AppResolver(context: Context) {
     private val packageManager = appContext.packageManager
     private val prefs = appContext.getSharedPreferences("baz_app_resolver", Context.MODE_PRIVATE)
     @Volatile private var cachedApps: List<ResolvedApp>? = null
+    @Volatile private var receiverRegistered = false
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) = invalidateCache()
@@ -39,12 +40,20 @@ class AppResolver(context: Context) {
             addDataScheme("package")
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_EXPORTED)
+            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             else @Suppress("DEPRECATION") appContext.registerReceiver(packageReceiver, filter)
+            receiverRegistered = true
         }
     }
 
     fun invalidateCache() { cachedApps = null }
+
+    fun close() {
+        if (!receiverRegistered) return
+        receiverRegistered = false
+        runCatching { appContext.unregisterReceiver(packageReceiver) }
+        cachedApps = null
+    }
 
     fun installedLaunchableApps(): List<ResolvedApp> {
         cachedApps?.let { return it }

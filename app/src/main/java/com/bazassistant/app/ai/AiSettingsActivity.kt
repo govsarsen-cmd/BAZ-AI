@@ -70,6 +70,9 @@ class AiSettingsActivity : Activity() {
             hint = "Вставь API-ключ"
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // Never place an unsaved provider secret in Activity view-state snapshots or autofill.
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setTextColor(palette.primary)
             setHintTextColor(palette.muted)
             setBackgroundColor(palette.surface)
@@ -95,6 +98,11 @@ class AiSettingsActivity : Activity() {
             isChecked = AiPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 AiPrivacy.setCloudTextAllowed(this@AiSettingsActivity, checked)
+                if (!checked) {
+                    testCall?.cancel()
+                    testCall = null
+                    status.text = "Облачное согласие отключено. Тестовые и другие запросы остановлены."
+                }
             }
         }
         root.addView(cloudConsent, params(12))
@@ -107,6 +115,12 @@ class AiSettingsActivity : Activity() {
             isChecked = AiProviderSettings.isBezmezhauDnsEnabled(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 AiProviderSettings.setBezmezhauDnsEnabled(this@AiSettingsActivity, checked)
+                // AiProviderClient snapshots the DNS choice when its OkHttp client is first
+                // created. Recreate it so the very next test request uses the new setting.
+                testCall?.cancel()
+                testCall = null
+                client.shutdown()
+                client = AiProviderClient(this@AiSettingsActivity)
                 status.text = if (checked) {
                     "Bezmezhau DNS включён для новых сетевых запросов БАЗ."
                 } else {
@@ -232,6 +246,10 @@ class AiSettingsActivity : Activity() {
     }
 
     private fun testConnection() {
+        if (!AiPrivacy.isCloudTextAllowed(this)) {
+            status.text = "Сначала включи согласие на облачную отправку текста. Без этого проверочный запрос не отправляется."
+            return
+        }
         val credentials = credentialStore.read(selectedProvider)
         if (credentials == null) {
             status.text = "Сначала сохрани API-ключ ${selectedProvider.displayName}."
@@ -291,6 +309,8 @@ class AiSettingsActivity : Activity() {
     override fun onDestroy() {
         testCall?.cancel()
         client.shutdown()
+        if (::keyInput.isInitialized) keyInput.text?.clear()
+        if (::accountIdInput.isInitialized) accountIdInput.text?.clear()
         super.onDestroy()
     }
 

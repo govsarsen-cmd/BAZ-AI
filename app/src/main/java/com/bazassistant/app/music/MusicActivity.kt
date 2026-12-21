@@ -143,7 +143,13 @@ class MusicActivity : Activity() {
     }
 
     private fun sendService(action: String) {
-        startMusicService(Intent(this, MusicPlaybackService::class.java).setAction(action))
+        // Transport controls do not need a foreground-service start. The Play action
+        // is started as a foreground service only when an actual track is selected.
+        try {
+            startService(Intent(this, MusicPlaybackService::class.java).setAction(action))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Не удалось выполнить команду музыкального плеера.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun startMusicService(intent: Intent) {

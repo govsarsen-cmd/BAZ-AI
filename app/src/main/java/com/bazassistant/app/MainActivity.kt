@@ -109,11 +109,21 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        // This legacy developer screen is also screen-bound. Do not keep
+        // cloud text requests or synthesized speech running after it loses focus.
+        activeCall?.cancel()
+        activeCall = null
+        speechOutput.stop()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         activeCall?.cancel()
         activeCall = null
         aiProviderClient.shutdown()
         speechOutput.shutdown()
+        commandEngine.close()
         super.onDestroy()
     }
 
@@ -768,9 +778,9 @@ class MainActivity : Activity() {
         activeStreamConversationId = conversation.id
         streamingAnswer.clear()
         showConversation(conversation)
-        val history = conversation.messages.dropLast(1).takeLast(12)
-            .filter { it.role == "user" || it.role == "assistant" }
-            .map { AiChatMessage(it.role, it.content) }
+        val history = AiPrivacy.safeHistory(
+            conversation.messages.dropLast(1).map { AiChatMessage(it.role, it.content) }
+        )
 
         activeCall = try {
             aiProviderClient.stream(

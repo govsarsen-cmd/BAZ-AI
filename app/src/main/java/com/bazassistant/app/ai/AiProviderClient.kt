@@ -1,6 +1,8 @@
 package com.bazassistant.app.ai
 
 import android.content.Context
+import android.content.SharedPreferences
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,9 +31,42 @@ interface AiProviderStreamListener {
 class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
     private val executor = Executors.newCachedThreadPool()
+    private val activeCalls = ConcurrentHashMap<Call, AiProviderStreamListener>()
+    private val privacyPreferences: SharedPreferences? = appContext?.getSharedPreferences(
+        AiPrivacy.PREFS,
+        Context.MODE_PRIVATE
+    )
+    private val privacyListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == AiPrivacy.KEY_ALLOW_CLOUD_TEXT && !prefs.getBoolean(key, false)) {
+            // Consent can be revoked while a stream is active, not only before it starts.
+            activeCalls.entries.toList().forEach { (call, callback) ->
+                if (activeCalls.remove(call, callback)) {
+                    call.cancel()
+                    callback.onError("Согласие на облачную обработку отключено. Запрос остановлен.")
+                }
+            }
+        }
+    }
 
-    // Read DNS preference when the first request is made.
-    private val httpDelegate = lazy {
+    init {
+        privacyPreferences?.registerOnSharedPreferenceChangeListener(privacyListener)
+    }
+
+    // Re-check the preference for every new request so settings changes take effect
+    // without requiring the Activity or voice controller to be recreated.
+    @Volatile private var configuredDnsEnabled: Boolean? = null
+    @Volatile private var httpClient: OkHttpClient? = null
+
+    @Synchronized
+    private fun getHttpClient(): OkHttpClient {
+        val dnsEnabled = appContext?.let { AiProviderSettings.isBezmezhauDnsEnabled(it) } ?: false
+        val current = httpClient
+        if (current != null && configuredDnsEnabled == dnsEnabled) return current
+
+        // Evict idle connections. In-flight requests may finish with the old resolver;
+        // every new request will use the new setting. Do not silently cancel user requests.
+        current?.connectionPool?.evictAll()
+
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -39,7 +74,7 @@ class AiProviderClient(context: Context? = null) {
             .callTimeout(90, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
 
-        if (appContext != null && AiProviderSettings.isBezmezhauDnsEnabled(appContext)) {
+        if (dnsEnabled) {
             val bootstrapClient = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -52,9 +87,12 @@ class AiProviderClient(context: Context? = null) {
                 .build()
             builder.dns(doh)
         }
-        builder.build()
+
+        return builder.build().also {
+            configuredDnsEnabled = dnsEnabled
+            httpClient = it
+        }
     }
-    private val http: OkHttpClient by httpDelegate
 
     fun stream(
         provider: AiProvider,
@@ -66,35 +104,66 @@ class AiProviderClient(context: Context? = null) {
         maxTokens: Int = 512,
         systemPrompt: String? = null
     ): Call {
+        val privacyContext = requireNotNull(appContext) {
+            "Для облачных запросов нужен контекст приложения и явное согласие пользователя."
+        }
+        require(AiPrivacy.isCloudTextAllowed(privacyContext)) {
+            "Облачные ответы выключены. Разреши отправку текста в настройках приватности."
+        }
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
+        require(credentials.apiKey.length >= 12 && '\r' !in credentials.apiKey && '\n' !in credentials.apiKey) {
+            "API-ключ отсутствует или содержит недопустимые символы."
+        }
+        if (provider.requiresAccountId) {
+            require(credentials.accountId?.matches(CLOUDFLARE_ACCOUNT_ID) == true) {
+                "Cloudflare Account ID должен содержать 32 шестнадцатеричных символа."
+            }
+        }
+        require(!AiPrivacy.looksSensitive(userMessage)) {
+            "Запрос содержит возможные личные или секретные данные; отправка заблокирована."
+        }
+        val resolvedSystemPrompt = systemPrompt ?: (
+            appContext?.let { AiPersonaSettings.systemPrompt(it) }
+                ?: AiPersonaSettings.defaultSystemPrompt()
+        )
+        require(!AiPrivacy.looksSensitive(resolvedSystemPrompt)) {
+            "Настройки персонажа содержат возможные личные или секретные данные; очисти их."
+        }
+        val safeHistory = AiPrivacy.safeHistory(history)
         if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
             throw IllegalArgumentException("Для Cloudflare нужен Account ID.")
         }
 
         val messages = JSONArray()
-        messages.put(
-            JSONObject()
-                .put("role", "system")
-                .put(
-                    "content",
-                    systemPrompt ?: (
-                        appContext?.let { AiPersonaSettings.systemPrompt(it) }
-                            ?: AiPersonaSettings.defaultSystemPrompt()
-                    )
-                )
-        )
-        history.takeLast(12).forEach { item ->
+        // Groq's current reasoning-model guidance recommends putting instructions
+        // in the user message rather than sending a system-role message.
+        if (provider != AiProvider.GROQ) {
+            messages.put(
+                JSONObject()
+                    .put("role", "system")
+                    .put("content", resolvedSystemPrompt)
+            )
+        }
+        safeHistory.forEach { item ->
             if (item.role == "user" || item.role == "assistant") {
                 messages.put(JSONObject().put("role", item.role).put("content", item.content))
             }
         }
-        messages.put(JSONObject().put("role", "user").put("content", userMessage))
+        val finalUserMessage = if (provider == AiProvider.GROQ) {
+            "Инструкции ассистента:\n$resolvedSystemPrompt\n\nСообщение пользователя:\n$userMessage"
+        } else {
+            userMessage
+        }
+        messages.put(JSONObject().put("role", "user").put("content", finalUserMessage))
 
         val payload = JSONObject()
             .put("model", model)
             .put("stream", true)
             .put("temperature", 0.65)
-            .put("max_tokens", maxTokens.coerceIn(128, 4096))
+            .put(
+                if (provider == AiProvider.GROQ) "max_completion_tokens" else "max_tokens",
+                maxTokens.coerceIn(128, 4096)
+            )
             .put("messages", messages)
 
         val endpoint = when (provider) {
@@ -121,9 +190,20 @@ class AiProviderClient(context: Context? = null) {
                 .header("X-Title", "BAZ AI")
         }
 
-        val call = http.newCall(requestBuilder.build())
+        val call = getHttpClient().newCall(requestBuilder.build())
+        activeCalls[call] = listener
         executor.execute {
             try {
+                if (call.isCanceled()) {
+                    activeCalls.remove(call)
+                    return@execute
+                }
+                if (!AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                    if (activeCalls.remove(call) != null) {
+                        listener.onError("Облачное согласие отключено до отправки запроса. Ничего не отправлено.")
+                    }
+                    return@execute
+                }
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         val errorBody = response.body?.string()?.take(1200).orEmpty()
@@ -174,7 +254,9 @@ class AiProviderClient(context: Context? = null) {
                         val content = extractContent(delta?.opt("content"))
                         if (content.isNotEmpty()) {
                             receivedText = true
-                            listener.onDelta(content)
+                            if (!call.isCanceled() && AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                                listener.onDelta(content)
+                            }
                         }
 
                         val finishReason = choice.opt("finish_reason")
@@ -217,9 +299,11 @@ class AiProviderClient(context: Context? = null) {
                         )
                     }
                 }
-                if (!call.isCanceled()) listener.onComplete()
+                activeCalls.remove(call)
+                if (!call.isCanceled() && AiPrivacy.isCloudTextAllowed(privacyContext)) listener.onComplete()
             } catch (error: Exception) {
-                if (!call.isCanceled()) {
+                if (!call.isCanceled() && AiPrivacy.isCloudTextAllowed(privacyContext)) {
+                    activeCalls.remove(call)
                     val message = when (error) {
                         is java.net.SocketTimeoutException ->
                             "Истекло время ожидания ответа ${provider.displayName}."
@@ -232,17 +316,28 @@ class AiProviderClient(context: Context? = null) {
                     }
                     listener.onError(message)
                 }
+            } finally {
+                activeCalls.remove(call)
             }
         }
         return call
     }
 
     fun shutdown() {
+        privacyPreferences?.unregisterOnSharedPreferenceChangeListener(privacyListener)
+        activeCalls.keys.toList().forEach { it.cancel() }
+        activeCalls.clear()
         executor.shutdownNow()
-        if (httpDelegate.isInitialized()) {
-            http.dispatcher.cancelAll()
-            http.connectionPool.evictAll()
+        synchronized(this) {
+            httpClient?.dispatcher?.cancelAll()
+            httpClient?.connectionPool?.evictAll()
+            httpClient = null
+            configuredDnsEnabled = null
         }
+    }
+
+    private companion object {
+        val CLOUDFLARE_ACCOUNT_ID = Regex("(?i)^[0-9a-f]{32}$")
     }
 
     private fun extractContent(value: Any?): String {
@@ -274,10 +369,10 @@ class AiProviderClient(context: Context? = null) {
             402 -> "$name требует оплату или доступный баланс (HTTP 402). $details"
             429 -> {
                 val wait = retryAfter?.takeIf { it.isNotBlank() }
-                if (wait != null) "$name ограничил частоту запросов (HTTP 429). Retry-After: $wait. Автоповтора не будет."
-                else "$name ограничил частоту запросов (HTTP 429). Подожди и повтори вручную."
+                val retryHint = if (wait != null) "Retry-After: $wait." else "Подожди и повтори вручную."
+                "$name ограничил частоту запросов (HTTP 429). $retryHint Причина: $details Автоматический повтор отключён."
             }
-            in 500..599 -> "$name временно недоступен (HTTP $code). Автоматический повтор отключён."
+            in 500..599 -> "$name временно недоступен (HTTP $code). Причина от сервера: $details Автоматический повтор отключён."
             else -> "$name вернул HTTP $code. $details"
         }
     }

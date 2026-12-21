@@ -40,7 +40,12 @@ class OpenRouterKeyStore(context: Context) {
             clearApiKey()
             return null
         }
-        val key = getExistingKey() ?: run {
+        val key = try {
+            getExistingKey()
+        } catch (_: Exception) {
+            clearApiKey()
+            return null
+        } ?: run {
             clearStoredValueOnly()
             return null
         }
@@ -51,7 +56,7 @@ class OpenRouterKeyStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(encrypted), StandardCharsets.UTF_8)
         } catch (_: Exception) {
-            clearStoredValueOnly()
+            clearApiKey()
             null
         }
     }
@@ -59,6 +64,14 @@ class OpenRouterKeyStore(context: Context) {
     @Synchronized
     fun clearApiKey() {
         clearStoredValueOnly()
+        deleteKeyAlias()
+    }
+
+    private fun clearStoredValueOnly() {
+        prefs.edit().remove(PREF_API_KEY).commit()
+    }
+
+    private fun deleteKeyAlias() {
         try {
             val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
             if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
@@ -67,17 +80,30 @@ class OpenRouterKeyStore(context: Context) {
         }
     }
 
-    private fun clearStoredValueOnly() {
-        prefs.edit().remove(PREF_API_KEY).commit()
-    }
-
     private fun getExistingKey(): SecretKey? {
         val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
         return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
     }
 
     private fun getOrCreateKey(): SecretKey {
-        getExistingKey()?.let { return it }
+        val existing = try {
+            getExistingKey()
+        } catch (_: Exception) {
+            deleteKeyAlias()
+            null
+        }
+        existing?.let { key ->
+            val usable = try {
+                Cipher.getInstance(TRANSFORMATION).apply {
+                    init(Cipher.ENCRYPT_MODE, key)
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (usable) return key
+            deleteKeyAlias()
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
         val spec = KeyGenParameterSpec.Builder(
             KEY_ALIAS,

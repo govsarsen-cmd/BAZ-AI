@@ -66,7 +66,12 @@ class AiCredentialStore(context: Context) {
             clear(provider)
             return null
         }
-        val key = getExistingKey(provider) ?: run {
+        val key = try {
+            getExistingKey(provider)
+        } catch (_: Exception) {
+            clear(provider)
+            return null
+        } ?: run {
             clearStoredValue(provider)
             return null
         }
@@ -89,7 +94,9 @@ class AiCredentialStore(context: Context) {
                 AiProviderCredentials(apiKey, accountId)
             }
         } catch (_: Exception) {
-            clearStoredValue(provider)
+            // A Keystore key may be invalidated by device security changes. Remove both
+            // the ciphertext and its alias so the next save can create a fresh key.
+            clear(provider)
             null
         }
     }
@@ -97,13 +104,7 @@ class AiCredentialStore(context: Context) {
     @Synchronized
     fun clear(provider: AiProvider) {
         clearStoredValue(provider)
-        try {
-            val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
-            val alias = keyAlias(provider)
-            if (store.containsAlias(alias)) store.deleteEntry(alias)
-        } catch (_: Exception) {
-            // Removing the encrypted preference is sufficient if Keystore cleanup fails.
-        }
+        deleteKeyAlias(provider)
         if (provider == AiProvider.OPENROUTER) {
             try { OpenRouterKeyStore(appContext).clearApiKey() } catch (_: Exception) { }
         }
@@ -132,7 +133,24 @@ class AiCredentialStore(context: Context) {
     }
 
     private fun getOrCreateKey(provider: AiProvider): SecretKey {
-        getExistingKey(provider)?.let { return it }
+        val existing = try {
+            getExistingKey(provider)
+        } catch (_: Exception) {
+            deleteKeyAlias(provider)
+            null
+        }
+        existing?.let { key ->
+            val usable = try {
+                Cipher.getInstance(TRANSFORMATION).apply {
+                    init(Cipher.ENCRYPT_MODE, key)
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (usable) return key
+            deleteKeyAlias(provider)
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
         val spec = KeyGenParameterSpec.Builder(
             keyAlias(provider),
@@ -144,6 +162,16 @@ class AiCredentialStore(context: Context) {
             .build()
         generator.init(spec)
         return generator.generateKey()
+    }
+
+    private fun deleteKeyAlias(provider: AiProvider) {
+        try {
+            val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+            val alias = keyAlias(provider)
+            if (store.containsAlias(alias)) store.deleteEntry(alias)
+        } catch (_: Exception) {
+            // Removing the encrypted preference is sufficient if Keystore cleanup fails.
+        }
     }
 
     private fun prefKey(provider: AiProvider) = "encrypted_${provider.id}_credentials"
