@@ -105,6 +105,8 @@ object AiGroundingFormatter {
         val host = uri.host?.lowercase()
         if (uri.scheme.equals("https", ignoreCase = true) &&
             (host == "google.com" || host == "www.google.com") &&
+            (uri.port == -1 || uri.port == 443) &&
+            uri.userInfo == null &&
             uri.path == "/search"
         ) value.trim() else null
     } catch (_: Exception) {
