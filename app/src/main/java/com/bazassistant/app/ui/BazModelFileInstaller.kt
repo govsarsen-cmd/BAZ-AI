@@ -42,7 +42,18 @@ object BazModelFileInstaller {
                     while (true) {
                         val count = source.read(buffer)
                         if (count < 0) break
-                        if (count == 0) continue
+                        if (count == 0) {
+                            // Some custom/content-provider streams may legally make no progress
+                            // on a bulk read. Fall back to a single-byte read rather than spin.
+                            val singleByte = source.read()
+                            if (singleByte < 0) break
+                            total += 1L
+                            if (total > maxBytes) {
+                                throw IllegalArgumentException("Файл ${target.name} превышает допустимый размер.")
+                            }
+                            output.write(singleByte)
+                            continue
+                        }
                         total += count
                         if (total > maxBytes) {
                             throw IllegalArgumentException("Файл ${target.name} превышает допустимый размер.")
