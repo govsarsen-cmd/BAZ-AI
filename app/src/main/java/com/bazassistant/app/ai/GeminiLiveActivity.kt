@@ -363,7 +363,7 @@ class GeminiLiveActivity : ComponentActivity() {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrent(webSocket)) return
-                disconnectLive("Соединение Gemini Live закрыто: $code ${reason.take(160)}", sessionId)
+                disconnectLive("Соединение Gemini Live закрыто: $code ${reason.take(160).replace(key, "[API-ключ скрыт]")}", sessionId)
             }
         })
 
@@ -552,6 +552,15 @@ class GeminiLiveActivity : ComponentActivity() {
 
     private fun setStatus(message: String) {
         runOnUiThread { statusView?.text = message }
+    }
+
+    override fun onStop() {
+        // The Live session owns an open microphone stream. Stop it as soon as the
+        // activity is no longer visible so audio is not sent after the user leaves.
+        if (socket != null || running.get()) {
+            disconnectLive("Gemini Live отключён: приложение перешло в фон.")
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
