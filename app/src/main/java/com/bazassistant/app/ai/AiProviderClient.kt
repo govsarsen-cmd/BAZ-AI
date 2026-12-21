@@ -533,9 +533,9 @@ class AiProviderClient(context: Context? = null) {
                                     for (resultIndex in 0 until results.length()) {
                                         val result = results.optJSONObject(resultIndex) ?: continue
                                         val html = result.optString("search_suggestions")
-                                        if (html.isNotBlank() && suggestions.length() < 32_000) {
+                                        if (html.isNotBlank() && suggestions.length() < 8_000) {
                                             if (suggestions.isNotEmpty()) suggestions.append("\n")
-                                            suggestions.append(html.take(32_000 - suggestions.length()))
+                                            suggestions.append(html.take(8_000 - suggestions.length()))
                                         }
                                     }
                                 }
