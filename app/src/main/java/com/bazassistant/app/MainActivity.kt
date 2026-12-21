@@ -22,6 +22,9 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.util.Linkify
 import android.text.method.LinkMovementMethod
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebSettings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -637,6 +640,9 @@ class MainActivity : Activity() {
             movementMethod = LinkMovementMethod.getInstance()
         }
         bubble.addView(body, topParams(if (isUser) 0 else 5))
+        if (!isUser && !message.searchSuggestionsHtml.isNullOrBlank()) {
+            bubble.addView(searchSuggestionsView(message.searchSuggestionsHtml), topParams(8))
+        }
         bubble.addView(label(formatTime(message.timestamp), 10f, palette.muted, false, 7))
 
         if (!isUser && index == conversation.messages.lastIndex) {
@@ -660,6 +666,49 @@ class MainActivity : Activity() {
             maxWidth.coerceAtLeast(dp(190)), ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         return row
+    }
+
+    private fun searchSuggestionsView(html: String): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = rounded(palette.raised, 12)
+        }
+        container.addView(label("Подсказки Google Search", 10f, palette.accent, true))
+        val webView = WebView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            settings.javaScriptEnabled = false
+            settings.domStorageEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(false)
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest
+                ): Boolean {
+                    val uri = request.url
+                    val host = uri.host.orEmpty()
+                    if (uri.scheme == "https" &&
+                        (host == "google.com" || host.endsWith(".google.com"))
+                    ) {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Exception) {
+                            Toast.makeText(this@MainActivity, "Не удалось открыть ссылку.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    return true
+                }
+            }
+            loadDataWithBaseURL("https://www.google.com/", html.take(32_000), "text/html", "UTF-8", null)
+        }
+        container.addView(webView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(112)
+        ))
+        return container
     }
 
     private fun messageBubbleContainer(isUser: Boolean): LinearLayout =
@@ -786,6 +835,7 @@ class MainActivity : Activity() {
 
         var groundingSources: List<AiGroundingSource> = emptyList()
         var groundingQueries: List<String> = emptyList()
+        var groundingSuggestionsHtml: String? = null
         activeCall = try {
             aiProviderClient.stream(
                 provider = selection.provider,
@@ -804,9 +854,14 @@ class MainActivity : Activity() {
                         }
                     }
 
-                    override fun onGrounding(sources: List<AiGroundingSource>, searchQueries: List<String>) {
+                    override fun onGrounding(
+                        sources: List<AiGroundingSource>,
+                        searchQueries: List<String>,
+                        searchSuggestionsHtml: String?
+                    ) {
                         groundingSources = sources
                         groundingQueries = searchQueries
+                        groundingSuggestionsHtml = searchSuggestionsHtml
                     }
 
                     override fun onComplete() {
@@ -823,7 +878,8 @@ class MainActivity : Activity() {
                             current.messages.add(
                                 BazChatMessage(
                                     "assistant",
-                                    answer.ifBlank { "Модель вернула пустой ответ. Попробуй переформулировать запрос." }
+                                    answer.ifBlank { "Модель вернула пустой ответ. Попробуй переформулировать запрос." },
+                                    searchSuggestionsHtml = groundingSuggestionsHtml
                                 )
                             )
                             current.updatedAt = System.currentTimeMillis()
