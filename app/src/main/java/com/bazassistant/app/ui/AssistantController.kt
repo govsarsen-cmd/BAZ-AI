@@ -242,7 +242,7 @@ class AssistantController(
         } catch (_: Exception) {
             if (requestId == requestGeneration.get()) {
                 listening = false
-                emitState("Не удалось запустить голосовой поток.")
+                emitState("Не удалось запустить голосовой поток.", requestId = requestId)
             }
         }
     }
@@ -301,7 +301,7 @@ class AssistantController(
         try {
             worker.execute { dispatchRecognizedText(phrase, requestId) }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
-            if (!closed && requestId == requestGeneration.get()) emitError("Не удалось запустить обработку текста.")
+            if (!closed && requestId == requestGeneration.get()) emitError("Не удалось запустить обработку текста.", requestId)
         }
     }
 
@@ -436,7 +436,7 @@ class AssistantController(
 
         if (closed || requestId != requestGeneration.get()) return
         if (captureError != null) {
-            emitError("Ошибка микрофона/VAD: $captureError")
+            emitError("Ошибка микрофона/VAD: $captureError", requestId)
             return
         }
         speechEndedAt = SystemClock.elapsedRealtime()
@@ -447,7 +447,8 @@ class AssistantController(
             emitState(
                 if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче."
                 else "Речь не обнаружена. Нажми кнопку и повтори.",
-                false
+                false,
+                requestId
             )
             return
         }
@@ -502,7 +503,7 @@ class AssistantController(
             if (closed || requestId != requestGeneration.get()) return
             if (recognized.isBlank()) {
                 transition(AssistantUiEvent.Reset)
-                emitState("Не удалось распознать слова. Попробуй ещё раз.")
+                emitState("Не удалось распознать слова. Попробуй ещё раз.", requestId = requestId)
                 return
             }
             textReadyAt = SystemClock.elapsedRealtime()
@@ -514,7 +515,7 @@ class AssistantController(
             dispatchRecognizedText(recognized, requestId)
         } catch (error: Exception) {
             if (!closed && requestId == requestGeneration.get()) {
-                emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}")
+                emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}", requestId)
             }
         }
     }
@@ -734,7 +735,8 @@ class AssistantController(
         }
     }
 
-    private fun emitError(text: String) {
+    private fun emitError(text: String, requestId: Long? = null) {
+        if (closed || (requestId != null && requestId != requestGeneration.get())) return
         val kind = when {
             text.contains("ASR", ignoreCase = true) -> AssistantErrorKind.ASR
             text.contains("микрофон", ignoreCase = true) || text.contains("VAD", ignoreCase = true) -> AssistantErrorKind.MICROPHONE
@@ -742,7 +744,7 @@ class AssistantController(
         }
         transition(AssistantUiEvent.Failed(kind, text))
         post {
-            if (!closed) {
+            if (!closed && (requestId == null || requestId == requestGeneration.get())) {
                 listener.onError(text)
                 listener.onState(text, false)
             }
