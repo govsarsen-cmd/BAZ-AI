@@ -36,72 +36,103 @@ object BazChatStore {
     fun load(context: Context): MutableList<BazChatConversation> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_CONVERSATIONS, null) ?: return mutableListOf()
-        return try {
-            var needsRewrite = false
+
+        var needsRewrite = false
+        val loaded = try {
             val array = JSONArray(raw)
-            if (array.length() > 20) needsRewrite = true
-            val parsed = MutableList(array.length()) { index ->
-                val item = array.getJSONObject(index)
-                val messagesJson = item.optJSONArray("messages") ?: JSONArray()
-                if (messagesJson.length() > 60) needsRewrite = true
-                val messages = MutableList(messagesJson.length()) { messageIndex ->
-                    val message = messagesJson.getJSONObject(messageIndex)
-                    val rawContent = message.optString("content", "")
-                    val boundedContent = rawContent.take(MAX_MESSAGE_CHARS)
-                    if (boundedContent != rawContent) needsRewrite = true
-                    val safeContent = if (AiPrivacy.looksSensitive(boundedContent)) {
+            if (array.length() > MAX_CONVERSATIONS) needsRewrite = true
+
+            // save() sorts newest first, so keep the first bounded page of legacy data.
+            val conversationEnd = minOf(array.length(), MAX_CONVERSATIONS)
+            val conversations = mutableListOf<BazChatConversation>()
+
+            for (index in 0 until conversationEnd) {
+                val item = array.optJSONObject(index)
+                if (item == null) {
+                    needsRewrite = true
+                    continue
+                }
+
+                val messagesJson = item.optJSONArray("messages") ?: JSONArray().also {
+                    needsRewrite = true
+                }
+                if (messagesJson.length() > MAX_MESSAGES_PER_CONVERSATION) needsRewrite = true
+
+                val messageStart = (messagesJson.length() - MAX_MESSAGES_PER_CONVERSATION)
+                    .coerceAtLeast(0)
+                val messages = mutableListOf<BazChatMessage>()
+
+                for (messageIndex in messageStart until messagesJson.length()) {
+                    val message = messagesJson.optJSONObject(messageIndex)
+                    if (message == null) {
                         needsRewrite = true
+                        continue
+                    }
+
+                    val originalContent = message.optString("content", "")
+                    val boundedContent = originalContent.take(MAX_MESSAGE_CHARS)
+                    val safeContent = if (AiPrivacy.looksSensitive(boundedContent)) {
                         REDACTED_MESSAGE
                     } else {
                         boundedContent
                     }
+                    if (safeContent != originalContent) needsRewrite = true
 
-                    val rawSuggestions = message.optString("searchSuggestionsHtml")
-                    val suggestions = rawSuggestions
-                        .takeIf { it.isNotBlank() }
-                        ?.let(AiGroundingFormatter::sanitizeSearchSuggestionsHtml)
-                    if (rawSuggestions.isNotBlank() && suggestions != rawSuggestions) {
-                        needsRewrite = true
-                    }
+                    val originalSuggestions = message.optString("searchSuggestionsHtml")
+                    val safeSuggestions = originalSuggestions.takeIf { it.isNotBlank() }
+                        ?.let(AiGroundingFormatter::sanitizeSearchSuggestionsHtml).orEmpty()
+                    if (safeSuggestions != originalSuggestions) needsRewrite = true
 
-                    val rawRole = message.optString("role", "assistant")
-                    val safeRole = rawRole.takeIf { it == "user" || it == "assistant" } ?: "assistant"
-                    if (safeRole != rawRole) needsRewrite = true
+                    val originalRole = message.optString("role", "assistant")
+                    val safeRole = originalRole.takeIf { it == "user" || it == "assistant" } ?: "assistant"
+                    if (safeRole != originalRole) needsRewrite = true
 
-                    BazChatMessage(
+                    messages += BazChatMessage(
                         role = safeRole,
                         content = safeContent,
                         timestamp = message.optLong("timestamp", System.currentTimeMillis()),
-                        searchSuggestionsHtml = suggestions
+                        searchSuggestionsHtml = safeSuggestions.takeIf { it.isNotBlank() }
                     )
                 }
 
-                val rawTitle = item.optString("title", "Новый диалог")
-                val boundedTitle = rawTitle.replace(Regex("\\s+"), " ").take(MAX_TITLE_CHARS)
-                val safeTitle = if (AiPrivacy.looksSensitive(boundedTitle)) {
-                    "Локальный запрос"
-                } else {
-                    boundedTitle.ifBlank { "Новый диалог" }
+                if (messages.isEmpty()) {
+                    needsRewrite = true
+                    continue
                 }
-                if (safeTitle != rawTitle) needsRewrite = true
 
-                BazChatConversation(
-                    id = item.optString("id", UUID.randomUUID().toString()),
+                val originalTitle = item.optString("title", "Новый диалог")
+                val safeTitle = originalTitle
+                    .replace(Regex("""\s+"""), " ")
+                    .take(MAX_TITLE_CHARS)
+                    .let { if (AiPrivacy.looksSensitive(it)) "Локальный запрос" else it }
+                    .ifBlank { "Новый диалог" }
+                if (safeTitle != originalTitle) needsRewrite = true
+
+                val originalId = item.optString("id", "")
+                val safeId = originalId.ifBlank {
+                    needsRewrite = true
+                    UUID.randomUUID().toString()
+                }
+
+                conversations += BazChatConversation(
+                    id = safeId,
                     title = safeTitle,
                     updatedAt = item.optLong("updatedAt", System.currentTimeMillis()),
                     messages = messages
                 )
-            }.filter { it.messages.isNotEmpty() }.toMutableList()
-
-            if (parsed.size != array.length()) needsRewrite = true
-            if (needsRewrite) {
-                val currentActive = activeId(context)?.takeIf { id -> parsed.any { it.id == id } }
-                save(context, parsed, currentActive)
             }
-            parsed
+
+            conversations.sortedByDescending { it.updatedAt }.toMutableList()
         } catch (_: Exception) {
-            mutableListOf()
+            return mutableListOf()
         }
+
+        // Rewrite redactions, size limits and sanitized remote markup back to disk.
+        if (needsRewrite) {
+            val safeActiveId = activeId(context)?.takeIf { id -> loaded.any { it.id == id } }
+            save(context, loaded, safeActiveId)
+        }
+        return loaded
     }
 
     fun save(context: Context, conversations: List<BazChatConversation>, activeId: String?) {
