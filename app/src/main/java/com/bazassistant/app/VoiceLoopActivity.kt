@@ -663,6 +663,9 @@ class VoiceLoopActivity : Activity() {
             } finally {
                 stream.release()
             }
+            // Do not execute a recognized command or start a cloud request after
+            // this screen has lost foreground focus.
+            if (!screenActive || isFinishing || isDestroyed) return
             if (returnTranscriptOnly) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && result.isNotBlank()) {
