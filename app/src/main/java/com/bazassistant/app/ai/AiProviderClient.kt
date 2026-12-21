@@ -255,6 +255,11 @@ class AiProviderClient(context: Context? = null) {
      * OpenAI-compatible chat-completions endpoint. This path is opt-in and keeps the
      * API key in the x-goog-api-key header.
      */
+    /**
+     * Native Gemini Interactions API path with Google Search grounding.
+     * Grounding citations and Search Suggestions arrive as stream deltas, so no
+     * server-side interaction storage or follow-up retrieval is required.
+     */
     private fun streamGeminiWithGoogleSearch(
         model: String,
         credentials: AiProviderCredentials,
@@ -266,8 +271,6 @@ class AiProviderClient(context: Context? = null) {
     ): Call {
         require(credentials.apiKey.isNotBlank()) { "Для Gemini нужен API-ключ." }
 
-        // Interactions API accepts a plain-text input here. Keep prior turns role-labelled
-        // inside that text instead of sending output-only model_output steps as input.
         val conversationInput = buildString {
             history.takeLast(12).forEach { item ->
                 val roleLabel = when (item.role) {
@@ -295,7 +298,7 @@ class AiProviderClient(context: Context? = null) {
             .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
             .put("generation_config", JSONObject().put("max_output_tokens", maxTokens.coerceIn(128, 4096)))
             .put("stream", true)
-            .put("store", true)
+            .put("store", false)
 
         val request = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/interactions")
@@ -308,7 +311,6 @@ class AiProviderClient(context: Context? = null) {
 
         val call = http.newCall(request)
         executor.execute {
-            var interactionId: String? = null
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
@@ -328,10 +330,44 @@ class AiProviderClient(context: Context? = null) {
                         ?: throw IOException("Google Gemini вернул пустой поток.")
                     val sources = linkedMapOf<String, AiGroundingSource>()
                     val searchQueries = linkedSetOf<String>()
+                    val suggestions = StringBuilder()
                     val eventData = StringBuilder()
                     var eventName = ""
                     var receivedText = false
                     var completed = false
+
+                    fun addQueries(array: JSONArray?) {
+                        if (array == null) return
+                        for (index in 0 until array.length()) {
+                            array.optString(index).trim()
+                                .takeIf { it.isNotEmpty() }?.let(searchQueries::add)
+                        }
+                    }
+
+                    fun addSearchSuggestions(array: JSONArray?) {
+                        if (array == null || suggestions.isNotEmpty()) return
+                        for (index in 0 until array.length()) {
+                            val item = array.optJSONObject(index) ?: continue
+                            val html = item.optString("search_suggestions")
+                            if (html.isNotBlank() && html.length <= 8_000) {
+                                suggestions.append(html)
+                                return
+                            }
+                        }
+                    }
+
+                    fun addCitations(array: JSONArray?) {
+                        if (array == null) return
+                        for (index in 0 until array.length()) {
+                            val annotation = array.optJSONObject(index) ?: continue
+                            if (annotation.optString("type") != "url_citation") continue
+                            val url = annotation.optString("url").trim()
+                            if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
+                                val title = annotation.optString("title").ifBlank { url }
+                                sources[url] = AiGroundingSource(title, url)
+                            }
+                        }
+                    }
 
                     fun consumeEvent(rawData: String) {
                         val data = rawData.trim()
@@ -347,43 +383,26 @@ class AiProviderClient(context: Context? = null) {
                             throw IOException("Gemini Search прислал некорректное SSE-событие.")
                         }
                         val eventType = json.optString("event_type", eventName)
-                        if (eventType == "interaction.created") {
-                            interactionId = json.optJSONObject("interaction")
-                                ?.optString("id")?.takeIf { it.isNotBlank() }
-                        }
                         val errorObject = json.optJSONObject("error")
                         if (errorObject != null || eventType == "error") {
                             val detail = errorObject?.optString("message")
                                 ?.takeIf { it.isNotBlank() }
                                 ?: "Google Gemini сообщил об ошибке поискового запроса."
-                            throw IOException("Google Gemini: ${redact(detail, credentials.apiKey)}")
+                            throw IOException("Google Gemini: " + redact(detail, credentials.apiKey))
                         }
 
                         val step = json.optJSONObject("step")
                         when (step?.optString("type")) {
-                            "google_search_call" -> {
-                                val arguments = step.optJSONObject("arguments")
-                                val queries = arguments?.optJSONArray("queries")
-                                if (queries != null) {
-                                    for (index in 0 until queries.length()) {
-                                        queries.optString(index).trim()
-                                            .takeIf { it.isNotEmpty() }?.let(searchQueries::add)
-                                    }
-                                }
-                                arguments?.optString("query")
-                                    ?.trim()?.takeIf { it.isNotEmpty() }?.let(searchQueries::add)
-                            }
-                            "google_search_result" -> {
-                                val results = step.optJSONArray("result")
-                                if (results != null) {
-                                    for (index in 0 until results.length()) {
-                                        val item = results.optJSONObject(index) ?: continue
-                                        val url = item.optString("url").trim()
-                                        if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
-                                            val title = item.optString("title").ifBlank { url }
-                                            val snippet = item.optString("snippet")
-                                            sources[url] = AiGroundingSource(title, url, snippet)
-                                        }
+                            "google_search_call" ->
+                                addQueries(step.optJSONObject("arguments")?.optJSONArray("queries"))
+                            "google_search_result" ->
+                                addSearchSuggestions(step.optJSONArray("result"))
+                            "model_output" -> {
+                                val content = step.optJSONArray("content")
+                                if (content != null) {
+                                    for (index in 0 until content.length()) {
+                                        val block = content.optJSONObject(index) ?: continue
+                                        addCitations(block.optJSONArray("annotations"))
                                     }
                                 }
                             }
@@ -399,21 +418,21 @@ class AiProviderClient(context: Context? = null) {
                                         listener.onDelta(text)
                                     }
                                 }
-                                "google_search_call" -> {
-                                    val arguments = delta.optJSONObject("arguments")
-                                    val queries = arguments?.optJSONArray("queries")
-                                    if (queries != null) {
-                                        for (index in 0 until queries.length()) {
-                                            queries.optString(index).trim()
-                                                .takeIf { it.isNotEmpty() }?.let(searchQueries::add)
-                                        }
-                                    }
-                                    arguments?.optString("query")
-                                        ?.trim()?.takeIf { it.isNotEmpty() }?.let(searchQueries::add)
-                                }
+                                "google_search_call" ->
+                                    addQueries(delta.optJSONArray("queries"))
+                                "google_search_result" ->
+                                    addSearchSuggestions(delta.optJSONArray("result"))
+                                "text_annotation_delta" ->
+                                    addCitations(delta.optJSONArray("annotations"))
                             }
                         }
-                        if (eventType == "interaction.completed") completed = true
+                        if (eventType == "interaction.completed") {
+                            val interactionStatus = json.optJSONObject("interaction")?.optString("status")
+                            if (interactionStatus == "incomplete" || interactionStatus == "failed") {
+                                throw IOException("Google Gemini завершил ответ не полностью.")
+                            }
+                            completed = true
+                        }
                         if (eventType == "interaction.failed") {
                             throw IOException("Google Gemini завершил поисковый запрос с ошибкой.")
                         }
@@ -441,30 +460,21 @@ class AiProviderClient(context: Context? = null) {
                     if (!call.isCanceled() && !completed && eventData.isNotEmpty()) {
                         consumeEvent(eventData.toString())
                     }
-                    if (call.isCanceled()) {
-                        interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey) }
-                        return@execute
-                    }
+                    if (call.isCanceled()) return@execute
                     if (!completed) {
                         throw IOException("Поток Google Gemini оборвался до завершения взаимодействия.")
                     }
                     if (!receivedText) {
                         throw IOException("Google Gemini не прислал текстовый ответ.")
                     }
-                    val metadata = interactionId?.let {
-                        fetchGeminiGroundingMetadata(it, credentials.apiKey)
-                    }
-                    metadata?.sources?.forEach { sourceItem -> sources[sourceItem.url] = sourceItem }
-                    metadata?.searchQueries?.forEach(searchQueries::add)
                     listener.onGrounding(
                         sources.values.toList(),
                         searchQueries.toList(),
-                        metadata?.searchSuggestionsHtml
+                        suggestions.toString().takeIf { it.isNotBlank() }
                     )
                 }
                 if (!call.isCanceled()) listener.onComplete()
             } catch (error: Exception) {
-                interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey) }
                 if (!call.isCanceled()) {
                     val message = when (error) {
                         is java.net.SocketTimeoutException ->
@@ -481,108 +491,6 @@ class AiProviderClient(context: Context? = null) {
             }
         }
         return call
-    }
-
-    /**
-     * The streaming endpoint emits text and search-call deltas, while the completed
-     * interaction contains the citation annotations and Search Suggestions payload.
-     * Fetch that completed record, then request its deletion to minimize server-side
-     * retention. Deletion is best-effort; Google's service retention terms still apply.
-     */
-    private fun fetchGeminiGroundingMetadata(
-        interactionId: String,
-        apiKey: String
-    ): AiGroundingMetadata {
-        val baseUrl = "https://generativelanguage.googleapis.com/v1beta/interactions".toHttpUrl()
-        val interactionUrl = baseUrl.newBuilder().addPathSegment(interactionId).build()
-        val sources = linkedMapOf<String, AiGroundingSource>()
-        val queries = linkedSetOf<String>()
-        val suggestions = StringBuilder()
-
-        try {
-            val getRequest = Request.Builder()
-                .url(interactionUrl)
-                .header("Api-Revision", "2026-05-20")
-                .header("x-goog-api-key", apiKey)
-                .get()
-                .build()
-            http.newCall(getRequest).execute().use { response ->
-                if (response.isSuccessful) {
-                    val body = response.body?.string().orEmpty()
-                    val interaction = JSONObject(body)
-                    val steps = interaction.optJSONArray("steps")
-                    if (steps != null) {
-                        for (stepIndex in 0 until steps.length()) {
-                            val step = steps.optJSONObject(stepIndex) ?: continue
-                            when (step.optString("type")) {
-                                "google_search_call" -> {
-                                    val arguments = step.optJSONObject("arguments")
-                                    val foundQueries = arguments?.optJSONArray("queries")
-                                    if (foundQueries != null) {
-                                        for (index in 0 until foundQueries.length()) {
-                                            foundQueries.optString(index).trim()
-                                                .takeIf { it.isNotEmpty() }?.let(queries::add)
-                                        }
-                                    }
-                                }
-                                "google_search_result" -> {
-                                    val results = step.optJSONArray("result") ?: continue
-                                    for (resultIndex in 0 until results.length()) {
-                                        val result = results.optJSONObject(resultIndex) ?: continue
-                                        val html = result.optString("search_suggestions")
-                                        if (suggestions.isEmpty() && html.isNotBlank() && html.length <= 8_000) {
-                                            suggestions.append(html)
-                                        }
-                                    }
-                                }
-                                "model_output" -> {
-                                    val content = step.optJSONArray("content") ?: continue
-                                    for (contentIndex in 0 until content.length()) {
-                                        val block = content.optJSONObject(contentIndex) ?: continue
-                                        if (block.optString("type") != "text") continue
-                                        val annotations = block.optJSONArray("annotations") ?: continue
-                                        for (annotationIndex in 0 until annotations.length()) {
-                                            val annotation = annotations.optJSONObject(annotationIndex) ?: continue
-                                            if (annotation.optString("type") != "url_citation") continue
-                                            val url = annotation.optString("url").trim()
-                                            if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
-                                                val title = annotation.optString("title").ifBlank { url }
-                                                sources[url] = AiGroundingSource(title, url)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            // Search queries streamed earlier remain available even if citation retrieval fails.
-        } finally {
-            deleteGeminiInteraction(interactionId, apiKey)
-        }
-        return AiGroundingMetadata(
-            sources = sources.values.toList(),
-            searchQueries = queries.toList(),
-            searchSuggestionsHtml = suggestions.toString().takeIf { it.isNotBlank() }
-        )
-    }
-
-    private fun deleteGeminiInteraction(interactionId: String, apiKey: String) {
-        try {
-            val url = "https://generativelanguage.googleapis.com/v1beta/interactions"
-                .toHttpUrl().newBuilder().addPathSegment(interactionId).build()
-            val request = Request.Builder()
-                .url(url)
-                .header("Api-Revision", "2026-05-20")
-                .header("x-goog-api-key", apiKey)
-                .delete()
-                .build()
-            http.newCall(request).execute().close()
-        } catch (_: Exception) {
-            // Best-effort cleanup; never replace the model response with a cleanup error.
-        }
     }
 
     fun shutdown() {
