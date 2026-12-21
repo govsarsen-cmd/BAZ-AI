@@ -44,7 +44,7 @@ fun BazModelInstallScreen(
                     val maximumBytes = when (targetName) {
                         "model.int8.onnx" -> 1_000_000_000L
                         "tokens.txt" -> 10_000_000L
-                        "silero_vad.int8.onnx" -> 5_000_000L
+                        "silero_vad.int8.onnx" -> 2_000_000L
                         else -> throw IllegalArgumentException("Неизвестный тип файла модели.")
                     }
 
