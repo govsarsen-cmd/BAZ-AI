@@ -48,6 +48,7 @@ import com.bazassistant.app.ai.AiCredentialStore
 import com.bazassistant.app.ai.AiGroundingFormatter
 import com.bazassistant.app.ai.AiGroundingSource
 import com.bazassistant.app.ai.AiPrivacy
+import com.bazassistant.app.ai.AiRequestPolicy
 import com.bazassistant.app.ai.AiProviderClient
 import com.bazassistant.app.ai.AiProviderSettings
 import com.bazassistant.app.ai.AiProviderStreamListener
@@ -786,6 +787,15 @@ class MainActivity : Activity() {
     private fun sendChatMessage(rawText: String, appendUser: Boolean = true) {
         val query = rawText.trim()
         if (query.isBlank()) return
+        // Reject oversized input before scanning, saving it, or invoking local parsers.
+        if (query.length > AiRequestPolicy.MAX_USER_MESSAGE_CHARS) {
+            Toast.makeText(
+                this,
+                "Сообщение слишком длинное. Максимум ${AiRequestPolicy.MAX_USER_MESSAGE_CHARS} символов.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (activeCall != null) {
             Toast.makeText(this, "Сначала дождись ответа или отмени текущий запрос.", Toast.LENGTH_SHORT).show()
             return
