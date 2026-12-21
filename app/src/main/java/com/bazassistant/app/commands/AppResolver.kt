@@ -75,7 +75,9 @@ class AppResolver(context: Context) {
         (resolveDetailed(query) as? AppResolution.Found)?.app
 
     fun resolveDetailed(query: String): AppResolution {
+        if (query.length > MAX_QUERY_LENGTH) return AppResolution.Unknown
         val wanted = normalize(query)
+        if (wanted.length > MAX_QUERY_LENGTH) return AppResolution.Unknown
         if (wanted.isBlank()) return AppResolution.Unknown
         val apps = installedLaunchableApps()
         val savedPackage = prefs.getString("alias:$wanted", null)
@@ -101,6 +103,7 @@ class AppResolver(context: Context) {
     }
 
     fun resolveFromCommand(text: String): ResolvedApp? {
+        if (text.length > MAX_QUERY_LENGTH) return null
         val normalized = normalize(text)
         val verbs = listOf("открой ", "запусти ", "покажи ", "открыть ", "зайди в ")
         val prefix = verbs.firstOrNull { normalized.startsWith(it) } ?: return null
@@ -109,6 +112,7 @@ class AppResolver(context: Context) {
     }
 
     fun rememberAlias(alias: String, app: ResolvedApp) {
+        if (alias.length > MAX_QUERY_LENGTH) return
         val key = normalize(alias)
         if (key.isNotBlank()) prefs.edit().putString("alias:$key", app.packageName).apply()
     }
@@ -120,13 +124,15 @@ class AppResolver(context: Context) {
     }
 
     fun setPendingAlias(alias: String, candidates: List<ResolvedApp> = emptyList()) {
-        val json = JSONArray().apply { candidates.forEach { put(it.packageName) } }
+        if (alias.length > MAX_QUERY_LENGTH) return
+        val json = JSONArray().apply { candidates.take(3).forEach { put(it.packageName) } }
         prefs.edit().putString("pending_alias", normalize(alias))
             .putString("pending_candidates", json.toString()).apply()
     }
 
     /** Returns a response only when the user's reply resolves the pending app question. */
     fun consumePendingAnswer(raw: String): String? {
+        if (raw.length > MAX_QUERY_LENGTH) return null
         val alias = prefs.getString("pending_alias", null) ?: return null
         val answer = normalize(raw)
         val candidatePackages = runCatching {
@@ -206,6 +212,8 @@ class AppResolver(context: Context) {
     }
 
     companion object {
+        private const val MAX_QUERY_LENGTH = 120
+
         private val commonAliases = mapOf(
             "телега" to "telegram", "телеграм" to "telegram", "телеграмм" to "telegram",
             "ютуб" to "youtube", "ютюб" to "youtube", "хром" to "chrome",
