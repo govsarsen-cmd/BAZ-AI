@@ -168,6 +168,10 @@ class LocalCommandEngine(context: Context) {
         return match.definition.handler in customActionAllowlist
     }
 
+    fun close() {
+        appResolver.close()
+    }
+
     fun execute(rawText: String): CommandOutcome {
         val text = normalize(rawText)
         if (text.isBlank()) {
