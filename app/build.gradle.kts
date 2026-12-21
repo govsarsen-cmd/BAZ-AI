@@ -132,6 +132,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation("junit:junit:4.13.2")
+    // Android local unit tests run against mock android.jar; provide a real JSON implementation.
+    testImplementation("org.json:json:20240303")
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     implementation("androidx.core:core:1.17.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
