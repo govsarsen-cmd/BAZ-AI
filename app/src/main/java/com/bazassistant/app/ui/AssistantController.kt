@@ -103,7 +103,7 @@ class AssistantController(
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var activeAiCall: Call? = null
     private val aiCallLock = Any()
-    private var recognizer: OfflineRecognizer? = null
+    @Volatile private var recognizer: OfflineRecognizer? = null
 
     val isListening: Boolean get() = listening
 
