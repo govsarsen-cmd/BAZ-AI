@@ -60,7 +60,7 @@ fun BazModelInstallScreen(
                                 if (count == 0) continue
                                 copiedBytes += count
                                 if (copiedBytes > maximumBytes) {
-                                    throw IllegalArgumentException("Файл слишком большой. Максимум: 1 ГБ для модели, 10 МБ для токенов и 5 МБ для VAD.")
+                                    throw IllegalArgumentException("Файл слишком большой. Максимум: 1 ГБ для модели, 10 МБ для токенов и 2 МБ для VAD.")
                                 }
                                 output.write(buffer, 0, count)
                             }
@@ -119,9 +119,9 @@ fun BazModelInstallScreen(
         TextButton(onClick = onBack) { Text("‹ Назад") }
         Text("Установить модель", style = MaterialTheme.typography.headlineMedium)
         Text("Модель GigaAM-v4 и Silero VAD нужны для офлайн-распознавания. Выбранные файлы копируются сюда: files/models/gigaam-v4/.")
-        InstallFileRow("GigaAM-v4 · model.int8.onnx", modelReady) { modelPicker.launch(arrayOf("*/*")) }
-        InstallFileRow("Токены · tokens.txt", tokensReady) { tokensPicker.launch(arrayOf("text/plain", "*/*")) }
-        InstallFileRow("Silero VAD · silero_vad.int8.onnx", vadReady) { vadPicker.launch(arrayOf("*/*")) }
+        InstallFileRow("GigaAM-v4 · model.int8.onnx", modelReady, enabled = !busy) { modelPicker.launch(arrayOf("*/*")) }
+        InstallFileRow("Токены · tokens.txt", tokensReady, enabled = !busy) { tokensPicker.launch(arrayOf("text/plain", "*/*")) }
+        InstallFileRow("Silero VAD · silero_vad.int8.onnx", vadReady, enabled = !busy) { vadPicker.launch(arrayOf("*/*")) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(
@@ -134,14 +134,14 @@ fun BazModelInstallScreen(
 }
 
 @Composable
-private fun InstallFileRow(title: String, ready: Boolean, onChoose: () -> Unit) {
+private fun InstallFileRow(title: String, ready: Boolean, enabled: Boolean, onChoose: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(if (ready) "Скопирован" else "Не выбран", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedButton(onClick = onChoose) { Text(if (ready) "Заменить" else "Выбрать") }
+            OutlinedButton(onClick = onChoose, enabled = enabled) { Text(if (ready) "Заменить" else "Выбрать") }
         }
     }
 }
