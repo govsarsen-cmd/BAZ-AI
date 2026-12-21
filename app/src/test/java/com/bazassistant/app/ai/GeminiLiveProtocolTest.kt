@@ -15,13 +15,14 @@ class GeminiLiveProtocolTest {
     @Test
     fun websocketUsesGoogleLiveEndpointAndQueryParameterAuthentication() {
         val key = "test+key/with?reserved=chars"
-        val url = GeminiLiveProtocol.websocketUrl(key).toHttpUrl()
+        val websocketUrl = GeminiLiveProtocol.websocketUrl(key)
 
-        assertEquals("wss", url.scheme)
-        assertEquals("generativelanguage.googleapis.com", url.host)
-        assertTrue(url.encodedPath.endsWith("GenerativeService.BidiGenerateContent"))
-        assertEquals(key, url.queryParameter("key"))
-        assertFalse(url.toString().contains(key))
+        assertTrue(websocketUrl.startsWith("wss://"))
+        val parsedUrl = websocketUrl.replaceFirst("wss://", "https://").toHttpUrl()
+        assertEquals("generativelanguage.googleapis.com", parsedUrl.host)
+        assertTrue(parsedUrl.encodedPath.endsWith("GenerativeService.BidiGenerateContent"))
+        assertEquals(key, parsedUrl.queryParameter("key"))
+        assertFalse(websocketUrl.contains(key))
     }
 
     @Test
