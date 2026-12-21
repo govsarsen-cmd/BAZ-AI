@@ -44,7 +44,7 @@ internal object AiRequestPolicy {
             val length = minOf(item.content.length, MAX_HISTORY_MESSAGE_CHARS, remaining)
             if (length <= 0) return@mapNotNull null
             remaining -= length
-            AiChatMessage(item.role, item.content.takeLast(length))
+            AiChatMessage(item.role, item.content.take(length))
         }.asReversed()
     }
 }
@@ -119,6 +119,7 @@ class AiProviderClient(context: Context? = null) {
         if (!AiPrivacy.isCloudTextAllowed(context)) {
             throw IllegalStateException("Облачный ИИ отключён в настройках приватности.")
         }
+        require(credentials.apiKey.isNotBlank()) { "Для ${provider.displayName} нужен API-ключ." }
         require(AiRequestPolicy.isUserMessageAllowed(userMessage)) {
             "Этот текст пустой, слишком длинный или может содержать личные/секретные данные. Он не отправлен в облако."
         }
