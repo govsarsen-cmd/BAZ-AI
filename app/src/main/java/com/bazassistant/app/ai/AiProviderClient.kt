@@ -16,6 +16,39 @@ import java.util.concurrent.TimeUnit
 
 data class AiChatMessage(val role: String, val content: String)
 
+/**
+ * Limits the amount of user-controlled text sent to cloud providers and prevents
+ * sensitive or unsupported history entries from bypassing the UI privacy checks.
+ */
+internal object AiRequestPolicy {
+    const val MAX_USER_MESSAGE_CHARS = 20_000
+    const val MAX_HISTORY_MESSAGES = 12
+    const val MAX_HISTORY_MESSAGE_CHARS = 8_000
+    const val MAX_HISTORY_TOTAL_CHARS = 32_000
+
+    fun isUserMessageAllowed(message: String): Boolean =
+        message.isNotBlank() &&
+            message.length <= MAX_USER_MESSAGE_CHARS &&
+            !AiPrivacy.looksSensitive(message)
+
+    fun sanitizeHistory(history: List<AiChatMessage>): List<AiChatMessage> {
+        val eligible = history.asSequence()
+            .filter { it.role == "user" || it.role == "assistant" }
+            .filter { it.content.isNotBlank() && !AiPrivacy.looksSensitive(it.content) }
+            .toList()
+            .takeLast(MAX_HISTORY_MESSAGES)
+
+        var remaining = MAX_HISTORY_TOTAL_CHARS
+        return eligible.asReversed().mapNotNull { item ->
+            if (remaining <= 0) return@mapNotNull null
+            val length = minOf(item.content.length, MAX_HISTORY_MESSAGE_CHARS, remaining)
+            if (length <= 0) return@mapNotNull null
+            remaining -= length
+            AiChatMessage(item.role, item.content.takeLast(length))
+        }.asReversed()
+    }
+}
+
 interface AiProviderStreamListener {
     fun onDelta(text: String)
     fun onComplete()
@@ -81,6 +114,16 @@ class AiProviderClient(context: Context? = null) {
         maxTokens: Int = 512,
         systemPrompt: String? = null
     ): Call {
+        val context = appContext
+            ?: throw IllegalStateException("Облачные запросы требуют настроек приватности устройства.")
+        if (!AiPrivacy.isCloudTextAllowed(context)) {
+            throw IllegalStateException("Облачный ИИ отключён в настройках приватности.")
+        }
+        require(AiRequestPolicy.isUserMessageAllowed(userMessage)) {
+            "Этот текст пустой, слишком длинный или может содержать личные/секретные данные. Он не отправлен в облако."
+        }
+        val safeHistory = AiRequestPolicy.sanitizeHistory(history)
+
         require(model in provider.models) { "Выбранная модель не поддерживается настройками БАЗ." }
         if (provider.requiresAccountId && credentials.accountId.isNullOrBlank()) {
             throw IllegalArgumentException("Для Cloudflare нужен Account ID.")
@@ -90,7 +133,7 @@ class AiProviderClient(context: Context? = null) {
             AiProviderSettings.isGeminiGoogleSearchEnabled(appContext)
         ) {
             return streamGeminiWithGoogleSearch(
-                model, credentials, history, userMessage, listener, maxTokens, systemPrompt
+                model, credentials, safeHistory, userMessage, listener, maxTokens, systemPrompt
             )
         }
 
@@ -106,7 +149,7 @@ class AiProviderClient(context: Context? = null) {
                     )
                 )
         )
-        history.takeLast(12).forEach { item ->
+        safeHistory.forEach { item ->
             if (item.role == "user" || item.role == "assistant") {
                 messages.put(JSONObject().put("role", item.role).put("content", item.content))
             }
