@@ -35,6 +35,7 @@ import okhttp3.Call
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 /**
@@ -90,7 +91,7 @@ class AssistantController(
     @Volatile private var speechEndedAt = 0L
     @Volatile private var textReadyAt = 0L
     @Volatile private var answerReadyAtElapsed = 0L
-    @Volatile private var requestGeneration = 0L
+    private val requestGeneration = AtomicLong(0L)
 
     // These paths deliberately match GigaAmTestActivity and VoiceLoopActivity.
     private val modelFile = File(appContext.filesDir, "models/gigaam-v4/model.int8.onnx")
@@ -172,7 +173,7 @@ class AssistantController(
 
     fun startListening() {
         if (closed || listening || captureActive) return
-        val captureRequestId = ++requestGeneration
+        val captureRequestId = requestGeneration.incrementAndGet()
         if (!hasMicrophonePermission()) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
             emitState("Нужно разрешение на микрофон.")
@@ -266,7 +267,7 @@ class AssistantController(
     }
 
     fun cancelRequest() {
-        requestGeneration += 1
+        requestGeneration.incrementAndGet()
         activeAiCall?.cancel()
         activeAiCall = null
         listening = false
@@ -295,7 +296,7 @@ class AssistantController(
         val captureStart = SystemClock.elapsedRealtime()
 
         try {
-            if (!listening || closed || requestId != requestGeneration) return
+            if (!listening || closed || requestId != requestGeneration.get()) return
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
@@ -579,7 +580,7 @@ class AssistantController(
                     }
                 }
             )
-            if (requestId == requestGeneration && !closed) activeAiCall = request else request.cancel()
+            if (requestId == requestGeneration.get() && !closed) activeAiCall = request else request.cancel()
         } catch (error: Exception) {
             if (requestId == requestGeneration && !closed) {
                 activeAiCall = null
