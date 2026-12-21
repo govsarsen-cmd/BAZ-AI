@@ -1,6 +1,8 @@
 package com.bazassistant.app
 
 import android.content.Context
+import com.bazassistant.app.ai.AiGroundingFormatter
+import com.bazassistant.app.ai.AiPrivacy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -24,6 +26,10 @@ object BazChatStore {
     private const val PREFS = "baz_chat_store"
     private const val KEY_CONVERSATIONS = "conversations"
     private const val KEY_ACTIVE = "active_conversation"
+    private const val MAX_MESSAGE_CHARS = 20_000
+    private const val MAX_TITLE_CHARS = 36
+    private const val REDACTED_MESSAGE =
+        "[Сообщение скрыто: обнаружены потенциальные личные или секретные данные]"
 
     fun load(context: Context): MutableList<BazChatConversation> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -35,17 +41,30 @@ object BazChatStore {
                 val messagesJson = item.optJSONArray("messages") ?: JSONArray()
                 val messages = MutableList(messagesJson.length()) { messageIndex ->
                     val message = messagesJson.getJSONObject(messageIndex)
+                    val content = message.optString("content", "").take(MAX_MESSAGE_CHARS)
+                    val safeContent = if (AiPrivacy.looksSensitive(content)) {
+                        REDACTED_MESSAGE
+                    } else {
+                        content
+                    }
+                    val suggestions = message.optString("searchSuggestionsHtml")
+                        .takeIf { it.isNotBlank() }
+                        ?.let(AiGroundingFormatter::sanitizeSearchSuggestionsHtml)
                     BazChatMessage(
-                        role = message.optString("role", "assistant"),
-                        content = message.optString("content", ""),
+                        role = message.optString("role", "assistant")
+                            .takeIf { it == "user" || it == "assistant" } ?: "assistant",
+                        content = safeContent,
                         timestamp = message.optLong("timestamp", System.currentTimeMillis()),
-                        searchSuggestionsHtml = message.optString("searchSuggestionsHtml")
-                            .takeIf { it.isNotBlank() }
+                        searchSuggestionsHtml = suggestions
                     )
                 }
                 BazChatConversation(
                     id = item.optString("id", UUID.randomUUID().toString()),
-                    title = item.optString("title", "Новый диалог"),
+                    title = item.optString("title", "Новый диалог")
+                        .replace(Regex("\\s+"), " ")
+                        .take(MAX_TITLE_CHARS)
+                        .let { if (AiPrivacy.looksSensitive(it)) "Локальный запрос" else it }
+                        .ifBlank { "Новый диалог" },
                     updatedAt = item.optLong("updatedAt", System.currentTimeMillis()),
                     messages = messages
                 )
@@ -64,15 +83,30 @@ object BazChatStore {
                 messages.put(
                     JSONObject()
                         .put("role", message.role)
-                        .put("content", message.content)
+                        .put(
+                            "content",
+                            if (AiPrivacy.looksSensitive(message.content)) REDACTED_MESSAGE
+                            else message.content.take(MAX_MESSAGE_CHARS)
+                        )
                         .put("timestamp", message.timestamp)
-                        .put("searchSuggestionsHtml", if (messageIndex == recentMessages.lastIndex) message.searchSuggestionsHtml.orEmpty() else "")
+                        .put(
+                            "searchSuggestionsHtml",
+                            if (messageIndex == recentMessages.lastIndex) {
+                                message.searchSuggestionsHtml
+                                    ?.let(AiGroundingFormatter::sanitizeSearchSuggestionsHtml)
+                                    .orEmpty()
+                            } else ""
+                        )
                 )
             }
             array.put(
                 JSONObject()
                     .put("id", conversation.id)
-                    .put("title", conversation.title)
+                    .put(
+                        "title",
+                        conversation.title.take(MAX_TITLE_CHARS)
+                            .let { if (AiPrivacy.looksSensitive(it)) "Локальный запрос" else it }
+                    )
                     .put("updatedAt", conversation.updatedAt)
                     .put("messages", messages)
             )
