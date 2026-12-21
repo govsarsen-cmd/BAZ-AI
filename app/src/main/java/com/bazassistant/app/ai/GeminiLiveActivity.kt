@@ -272,8 +272,10 @@ class GeminiLiveActivity : ComponentActivity() {
                     val message = JSONObject(text)
                     val apiError = message.optJSONObject("error")
                     if (apiError != null) {
-                        val detail = apiError.optString("message", "ошибка API")
-                            .replace(key, "[API-ключ скрыт]")
+                        val detail = GeminiLiveProtocol.redactApiKey(
+                            apiError.optString("message", "ошибка API"),
+                            key
+                        )
                         disconnectLive("Gemini Live: $detail", sessionId)
                         return
                     }
@@ -367,15 +369,18 @@ class GeminiLiveActivity : ComponentActivity() {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (!isCurrent(webSocket)) return
                 val httpStatus = response?.code?.let { " (HTTP $it)" }.orEmpty()
-                disconnectLive(
-                    "Ошибка Gemini Live$httpStatus: ${(t.message ?: "соединение прервано").replace(key, "[API-ключ скрыт]")}",
-                    sessionId
-                )
+                val failure = when (t) {
+                    is java.net.UnknownHostException -> "сервер Google не найден"
+                    is java.net.SocketTimeoutException -> "истекло время ожидания"
+                    else -> "сетевая ошибка"
+                }
+                disconnectLive("Ошибка Gemini Live$httpStatus: $failure.", sessionId)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrent(webSocket)) return
-                disconnectLive("Соединение Gemini Live закрыто: $code ${reason.take(160).replace(key, "[API-ключ скрыт]")}", sessionId)
+                val safeReason = GeminiLiveProtocol.redactApiKey(reason.take(160), key)
+                disconnectLive("Соединение Gemini Live закрыто: $code $safeReason", sessionId)
             }
         })
 
