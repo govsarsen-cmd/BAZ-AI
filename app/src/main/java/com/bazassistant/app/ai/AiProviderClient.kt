@@ -312,6 +312,11 @@ class AiProviderClient(context: Context? = null) {
         val call = http.newCall(request)
         executor.execute {
             var interactionId: String? = null
+            // Keep grounding accumulators outside Response.use: metadata is consumed
+            // after the streaming response has been closed.
+            val sources = linkedMapOf<String, AiGroundingSource>()
+            val searchQueries = linkedSetOf<String>()
+            val suggestions = StringBuilder()
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
@@ -329,9 +334,6 @@ class AiProviderClient(context: Context? = null) {
 
                     val source = response.body?.source()
                         ?: throw IOException("Google Gemini вернул пустой поток.")
-                    val sources = linkedMapOf<String, AiGroundingSource>()
-                    val searchQueries = linkedSetOf<String>()
-                    val suggestions = StringBuilder()
                     val eventData = StringBuilder()
                     var eventName = ""
                     var receivedText = false
