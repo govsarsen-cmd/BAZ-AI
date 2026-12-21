@@ -540,6 +540,15 @@ class GeminiLiveActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        // Live capture is intentionally screen-bound: leaving this Activity must stop
+        // microphone transmission instead of continuing silently in the background.
+        if (socket != null || running.get()) {
+            disconnectLive("Gemini Live остановлен: приложение покинуло экран разговора.")
+        }
+        super.onPause()
+    }
+
     private fun appendTranscript(line: String) {
         val view = transcriptView ?: return
         if (view.text.length > MAX_TRANSCRIPT_CHARS) {
