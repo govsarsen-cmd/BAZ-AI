@@ -223,9 +223,10 @@ class GeminiLiveActivity : ComponentActivity() {
                     return
                 }
 
+                // Gemini Live 1 detects the spoken language automatically.
+                // Keep the response modality audio-only; transcripts are requested separately below.
                 val generationConfig = JSONObject()
                     .put("responseModalities", JSONArray().put("AUDIO"))
-                    .put("speechConfig", JSONObject().put("languageCode", "ru-RU"))
 
                 val setup = JSONObject()
                     .put("model", GeminiLiveProtocol.MODEL)
