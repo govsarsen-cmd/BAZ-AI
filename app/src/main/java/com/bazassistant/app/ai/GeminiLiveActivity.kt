@@ -396,7 +396,8 @@ class GeminiLiveActivity : ComponentActivity() {
     }
 
     private fun startMicrophone(webSocket: WebSocket, sessionId: Long) {
-        audioExecutor.execute {
+        try {
+            audioExecutor.execute {
             var localRecorder: AudioRecord? = null
             try {
                 if (!isCurrentSession(sessionId, webSocket) || !setupComplete) return@execute
@@ -478,6 +479,12 @@ class GeminiLiveActivity : ComponentActivity() {
                     } catch (_: Exception) { }
                     try { local.release() } catch (_: Exception) { }
                 }
+            }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The activity may be shutting down while a late setupComplete callback arrives.
+            if (isCurrentSession(sessionId, webSocket)) {
+                disconnectLive("Gemini Live остановлен до запуска микрофона.", sessionId)
             }
         }
     }
