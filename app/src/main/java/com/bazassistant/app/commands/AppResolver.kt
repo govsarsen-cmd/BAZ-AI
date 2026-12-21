@@ -40,7 +40,7 @@ class AppResolver(context: Context) {
             addDataScheme("package")
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_EXPORTED)
+            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             else @Suppress("DEPRECATION") appContext.registerReceiver(packageReceiver, filter)
             receiverRegistered = true
         }
