@@ -298,7 +298,7 @@ class AiProviderClient(context: Context? = null) {
             .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
             .put("generation_config", JSONObject().put("max_output_tokens", maxTokens.coerceIn(128, 4096)))
             .put("stream", true)
-            .put("store", false)
+            .put("store", true)
 
         val request = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/interactions")
@@ -311,6 +311,7 @@ class AiProviderClient(context: Context? = null) {
 
         val call = http.newCall(request)
         executor.execute {
+            var interactionId: String? = null
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
@@ -386,6 +387,10 @@ class AiProviderClient(context: Context? = null) {
                             throw IOException("Gemini Search прислал некорректное SSE-событие.")
                         }
                         val eventType = json.optString("event_type", eventName)
+                        if (eventType == "interaction.created") {
+                            interactionId = json.optJSONObject("interaction")
+                                ?.optString("id")?.takeIf { it.isNotBlank() }
+                        }
                         val errorObject = json.optJSONObject("error")
                         if (errorObject != null || eventType == "error") {
                             val detail = errorObject?.optString("message")
@@ -424,7 +429,8 @@ class AiProviderClient(context: Context? = null) {
                                     }
                                 }
                                 "google_search_call" ->
-                                    addQueries(delta.optJSONArray("queries"))
+                                    GeminiGroundingMetadataParser.queriesFromSearchCallDelta(delta)
+                                        .forEach(searchQueries::add)
                                 "google_search_result" -> {
                                     addSearchSuggestions(delta.optJSONArray("result"))
                                     addSearchSuggestionsHtml(delta.optString("search_suggestions"))
@@ -442,8 +448,8 @@ class AiProviderClient(context: Context? = null) {
                         if (eventType == "interaction.completed") {
                             val interaction = json.optJSONObject("interaction")
                             val interactionStatus = interaction?.optString("status")
-                            if (interactionStatus == "incomplete" || interactionStatus == "failed") {
-                                throw IOException("Google Gemini завершил ответ не полностью.")
+                            if (!interactionStatus.isNullOrBlank() && interactionStatus != "completed") {
+                                throw IOException("Google Gemini завершил ответ со статусом: $interactionStatus")
                             }
                             val finalSteps = interaction?.optJSONArray("steps")
                             if (finalSteps != null) {
@@ -502,13 +508,26 @@ class AiProviderClient(context: Context? = null) {
                     if (!receivedText) {
                         throw IOException("Google Gemini не прислал текстовый ответ.")
                     }
-                    listener.onGrounding(
-                        sources.values.toList(),
-                        searchQueries.toList(),
-                        suggestions.toString().takeIf { it.isNotBlank() }
-                    )
                 }
-                if (!call.isCanceled()) listener.onComplete()
+                if (call.isCanceled()) return@execute
+
+                // Streaming completion contains status and usage, not assembled steps.
+                // Fetch the stored Interaction for URL citations and Search Suggestions.
+                val storedMetadata = interactionId?.let {
+                    fetchGeminiGroundingMetadata(it, credentials.apiKey)
+                }
+                storedMetadata?.sources?.forEach { sourceItem -> sources[sourceItem.url] = sourceItem }
+                storedMetadata?.searchQueries?.forEach(searchQueries::add)
+
+                if (!call.isCanceled()) {
+                    listener.onGrounding(
+                        sources.values.take(8),
+                        searchQueries.toList().take(4),
+                        storedMetadata?.searchSuggestionsHtml
+                            ?: suggestions.toString().takeIf { it.isNotBlank() }
+                    )
+                    listener.onComplete()
+                }
             } catch (error: Exception) {
                 if (!call.isCanceled()) {
                     val message = when (error) {
@@ -523,10 +542,59 @@ class AiProviderClient(context: Context? = null) {
                     }
                     listener.onError(message)
                 }
+            } finally {
+                // Cleanup is best-effort and must never hide the model's actual result.
+                interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey) }
             }
         }
         return call
     }
+
+
+    private fun fetchGeminiGroundingMetadata(
+        interactionId: String,
+        apiKey: String
+    ): AiGroundingMetadata? {
+        return try {
+            val url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+                .toHttpUrl().newBuilder().addPathSegment(interactionId).build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Api-Revision", "2026-05-20")
+                .header("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            val metadataCall = http.newCall(request)
+            metadataCall.timeout().timeout(12, TimeUnit.SECONDS)
+            metadataCall.execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string()?.takeIf { it.isNotBlank() } ?: return null
+                GeminiGroundingMetadataParser.parseInteraction(JSONObject(body))
+            }
+        } catch (_: Exception) {
+            // Search text and query deltas remain usable when citation retrieval is unavailable.
+            null
+        }
+    }
+
+    private fun deleteGeminiInteraction(interactionId: String, apiKey: String) {
+        try {
+            val url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+                .toHttpUrl().newBuilder().addPathSegment(interactionId).build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Api-Revision", "2026-05-20")
+                .header("x-goog-api-key", apiKey)
+                .delete()
+                .build()
+            val deleteCall = http.newCall(request)
+            deleteCall.timeout().timeout(8, TimeUnit.SECONDS)
+            deleteCall.execute().use { /* best-effort cleanup */ }
+        } catch (_: Exception) {
+            // Google's retention policy applies if deletion is unavailable or fails.
+        }
+    }
+
 
     fun shutdown() {
         executor.shutdownNow()
