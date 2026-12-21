@@ -98,6 +98,11 @@ class AiSettingsActivity : Activity() {
             isChecked = AiPrivacy.isCloudTextAllowed(this@AiSettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 AiPrivacy.setCloudTextAllowed(this@AiSettingsActivity, checked)
+                if (!checked) {
+                    testCall?.cancel()
+                    testCall = null
+                    status.text = "Облачное согласие отключено. Тестовые и другие запросы остановлены."
+                }
             }
         }
         root.addView(cloudConsent, params(12))
