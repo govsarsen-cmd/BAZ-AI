@@ -32,6 +32,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import com.bazassistant.app.commands.LocalCommandEngine
 import com.bazassistant.app.performance.PerfMonitor
+import com.bazassistant.app.ui.BazModelInstallValidation
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiSettingsActivity
@@ -334,10 +335,8 @@ class VoiceLoopActivity : Activity() {
                 if (name.isNotBlank() && !name.endsWith(".onnx", ignoreCase = true)) {
                     throw IllegalArgumentException("Выбери ONNX-файл silero_vad.int8.onnx")
                 }
-                copyUriToFile(uri, vadFile)
-                if (vadFile.length() !in 50_000L..2_000_000L) {
-                    vadFile.delete()
-                    throw IllegalArgumentException("Размер VAD-модели выглядит неверным. Нужен silero_vad.int8.onnx (~208 КБ).")
+                copyUriToFile(uri, vadFile) { candidate ->
+                    BazModelInstallValidation.isVadReady(candidate)
                 }
                 runOnUiThread {
                     refreshFiles()
@@ -362,13 +361,17 @@ class VoiceLoopActivity : Activity() {
         return null
     }
 
-    private fun copyUriToFile(uri: Uri, target: File) {
+    private fun copyUriToFile(uri: Uri, target: File, validate: (File) -> Boolean) {
         target.parentFile?.mkdirs()
         val temporary = File(target.parentFile, target.name + ".part")
         try {
             val input = contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("Android не смог открыть выбранный файл")
             input.use { source -> FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) } }
+            if (!validate(temporary)) {
+                throw IllegalArgumentException("Размер Silero VAD не соответствует допустимому диапазону 50 КБ–2 МБ.")
+            }
+            // Validate the new file before replacing the previous working model.
             if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось заменить старый VAD-файл")
             if (!temporary.renameTo(target)) {
                 temporary.copyTo(target, overwrite = true)
@@ -381,9 +384,9 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun refreshFiles() {
-        val modelOk = modelFile.isFile && modelFile.length() > 100_000_000L
-        val tokensOk = tokensFile.isFile && tokensFile.length() >= 100L
-        val vadOk = vadFile.isFile && vadFile.length() in 50_000L..2_000_000L
+        val modelOk = BazModelInstallValidation.isModelReady(modelFile)
+        val tokensOk = BazModelInstallValidation.isTokensReady(tokensFile)
+        val vadOk = BazModelInstallValidation.isVadReady(vadFile)
         filesText.text = "GigaAM-v4: ${if (modelOk) "готова" else "не найдена — сначала выбери её на экране Stage 2"}\n" +
             "Tokens: ${if (tokensOk) "готовы" else "не найдены — выбери их на экране Stage 2"}\n" +
             "Silero VAD: ${if (vadOk) "готов" else "нужно выбрать файл"}"
