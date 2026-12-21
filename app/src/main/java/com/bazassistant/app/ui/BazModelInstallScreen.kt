@@ -73,7 +73,7 @@ fun BazModelInstallScreen(
                     }
                     if (targetName == "tokens.txt") {
                         val tokenText = temporary.readText(Charsets.UTF_8)
-                        if (tokenText.isBlank() || '\\u0000' in tokenText || tokenText.lineSequence().count() < 2) {
+                        if (tokenText.isBlank() || '\u0000' in tokenText || tokenText.lineSequence().count() < 2) {
                             throw IllegalArgumentException("Файл tokens.txt не похож на текстовый словарь модели.")
                         }
                     }
