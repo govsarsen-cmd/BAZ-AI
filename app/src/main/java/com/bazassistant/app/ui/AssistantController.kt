@@ -482,10 +482,8 @@ class AssistantController(
         activeAiCall?.cancel()
         activeAiCall = null
 
-        val sensitiveContext = AiPrivacy.looksSensitive(userText) ||
-            synchronized(historyLock) { aiHistory.any { AiPrivacy.looksSensitive(it.content) } }
-        if (sensitiveContext) {
-            deliverAnswer("В запросе или истории диалога могут быть личные или секретные данные. Я не отправил их в облако.")
+        if (AiPrivacy.looksSensitive(userText)) {
+            deliverAnswer("В запросе могут быть личные или секретные данные. Я не отправил его в облако.")
             return
         }
         if (!AiPrivacy.isCloudTextAllowed(appContext)) {
@@ -510,7 +508,7 @@ class AssistantController(
         val answer = StringBuilder()
         val emotionParser = EmotionTagParser()
         val emotionEffects = mutableListOf<String>()
-        val history = synchronized(historyLock) { aiHistory.takeLast(12).toList() }
+        val history = synchronized(historyLock) { AiPrivacy.safeHistory(aiHistory) }
         emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.")
         try {
             val request = aiClient.stream(
