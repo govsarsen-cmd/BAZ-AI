@@ -98,6 +98,7 @@ class AssistantController(
     private val vadFile = File(appContext.filesDir, "models/gigaam-v4/silero_vad.int8.onnx")
 
     @Volatile private var listening = false
+    @Volatile private var captureActive = false
     @Volatile private var closed = false
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var activeAiCall: Call? = null
@@ -170,7 +171,7 @@ class AssistantController(
     }
 
     fun startListening() {
-        if (closed || listening) return
+        if (closed || listening || captureActive) return
         if (!hasMicrophonePermission()) {
             transition(AssistantUiEvent.Failed(AssistantErrorKind.PERMISSION, "Нужно разрешение на микрофон."))
             emitState("Нужно разрешение на микрофон.")
@@ -201,9 +202,17 @@ class AssistantController(
         mutableUiState.value = AssistantUiState.Listening(0f)
         emitState("Слушаю… произнеси фразу и сделай короткую паузу.", true)
         post { listener.onTranscript("Ожидаю речь…") }
+        captureActive = true
         try {
-            worker.execute { captureVadAndRecognize() }
+            worker.execute {
+                try {
+                    captureVadAndRecognize()
+                } finally {
+                    captureActive = false
+                }
+            }
         } catch (_: Exception) {
+            captureActive = false
             listening = false
             emitState("Не удалось запустить голосовой поток.")
         }
@@ -284,6 +293,7 @@ class AssistantController(
         val captureStart = SystemClock.elapsedRealtime()
 
         try {
+            if (!listening || closed) return
             vad = Vad(
                 config = VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
