@@ -730,7 +730,7 @@ class VoiceLoopActivity : Activity() {
         }
 
         val answer = StringBuilder()
-        val historySnapshot = aiHistory.takeLast(12).toList()
+        val historySnapshot = AiPrivacy.safeHistory(aiHistory)
         cancelAiButton.visibility = View.VISIBLE
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
         statusText.text = "Запрос отправлен · ${quota.usedToday} запросов сегодня, дневной лимит BAZ отключён. Автоматических повторов и переключения провайдера нет."
