@@ -182,6 +182,10 @@ class AssistantController(
 
     fun reloadModel() {
         if (closed) return
+        // Model replacement is exclusive with microphone/ASR/cloud work. Invalidate the
+        // active request first; the single worker queue lets native ASR release its resources
+        // before the model reload task starts.
+        cancelRequest()
         mutableUiState.value = AssistantUiState.LoadingModel
         worker.execute {
             try {
