@@ -79,7 +79,11 @@ class LocalStopwatchStore(context: Context) {
         val accumulated = prefs.getLong(KEY_ACCUMULATED, 0L)
         if (!prefs.getBoolean(KEY_RUNNING, false)) return accumulated
         val startedAt = prefs.getLong(KEY_STARTED_AT, 0L)
-        if (startedAt <= 0L) return accumulated
+        if (startedAt <= 0L) {
+            // Recover from a partial/corrupt saved state so the stopwatch can be started again.
+            prefs.edit().putBoolean(KEY_RUNNING, false).remove(KEY_STARTED_AT).apply()
+            return accumulated
+        }
         val now = SystemClock.elapsedRealtime()
         if (now < startedAt) {
             // A reboot resets elapsedRealtime; stop the old run safely.
