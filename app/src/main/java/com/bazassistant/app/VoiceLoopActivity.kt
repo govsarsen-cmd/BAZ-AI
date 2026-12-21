@@ -80,6 +80,7 @@ class VoiceLoopActivity : Activity() {
     private lateinit var listenButton: Button
     private var assistantOrb: BazMotionOrbView? = null
 
+    @Volatile private var screenActive = false
     @Volatile private var isListening = false
     @Volatile private var captureActive = false
     @Volatile private var audioRecord: AudioRecord? = null
@@ -434,6 +435,11 @@ class VoiceLoopActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        screenActive = true
+    }
+
     private fun startListening() {
         if (captureActive) {
             statusText.text = "Предыдущая запись ещё завершается. Подожди немного."
@@ -594,7 +600,7 @@ class VoiceLoopActivity : Activity() {
 
         runOnUiThread { assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || !screenActive) return
         if (captureError != null) {
             runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
@@ -702,7 +708,7 @@ class VoiceLoopActivity : Activity() {
     private fun requestAiAnswer(userText: String) {
         activeAiCall?.cancel()
         activeAiCall = null
-        if (!::cancelAiButton.isInitialized) return
+        if (!::cancelAiButton.isInitialized || !screenActive || isFinishing || isDestroyed) return
 
         if (AiPrivacy.looksSensitive(userText)) {
             cancelAiButton.visibility = View.GONE
@@ -774,7 +780,7 @@ class VoiceLoopActivity : Activity() {
                         answer.append(text)
                         val partial = answer.toString()
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
+                            if (!isFinishing && !isDestroyed && screenActive) {
                                 interpretationText.text = partial
                             }
                         }
@@ -785,7 +791,7 @@ class VoiceLoopActivity : Activity() {
                         runOnUiThread {
                             activeAiCall = null
                             cancelAiButton.visibility = View.GONE
-                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (isFinishing || isDestroyed || !screenActive) return@runOnUiThread
                             if (fullAnswer.isBlank()) {
                                 val message = "ИИ вернул пустой ответ. Попробуй сформулировать вопрос иначе."
                                 interpretationText.text = message
@@ -807,7 +813,7 @@ class VoiceLoopActivity : Activity() {
                         runOnUiThread {
                             activeAiCall = null
                             cancelAiButton.visibility = View.GONE
-                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (isFinishing || isDestroyed || !screenActive) return@runOnUiThread
                             val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
                             interpretationText.text = "$message\n\n$fallback"
                             lastSpeechText = fallback
@@ -838,6 +844,7 @@ class VoiceLoopActivity : Activity() {
     override fun onPause() {
         // This legacy developer screen is also screen-bound: stop capture, cloud calls,
         // and speech output when another Activity or app takes focus.
+        screenActive = false
         if (isListening) stopListeningByUser()
         cancelAiRequest()
         speechOutput.stop()
