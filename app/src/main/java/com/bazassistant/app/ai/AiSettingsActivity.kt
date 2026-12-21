@@ -186,7 +186,7 @@ class AiSettingsActivity : Activity() {
         root.addView(status)
         root.addView(text(
             "Groq: api.groq.com · Gemini: generativelanguage.googleapis.com · " +
-                "Cloudflare: Workers AI (нужны Account ID и токен с разрешениями Workers AI Read/Edit) · " +
+                "Cloudflare: Workers AI (нужны Account ID и токен с разрешением Workers AI Read; Edit для этого API не требуется) · " +
                 "OpenRouter оставлен для совместимости. BAZ не переключает провайдера автоматически.",
             12f, false, 14
         ))
