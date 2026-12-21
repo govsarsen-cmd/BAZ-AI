@@ -439,6 +439,10 @@ class VoiceLoopActivity : Activity() {
             statusText.text = "Предыдущая фраза ещё обрабатывается. Подожди завершения."
             return
         }
+        if (captureThread?.isAlive == true) {
+            statusText.text = "Завершаю предыдущую обработку. Подожди пару секунд."
+            return
+        }
         if (!BazModelInstallValidation.isModelReady(modelFile) ||
             !BazModelInstallValidation.isTokensReady(tokensFile)) {
             statusText.text = "Сначала открой экран Stage 2 и выбери корректные модель GigaAM-v4 и tokens.txt."
@@ -922,6 +926,12 @@ class VoiceLoopActivity : Activity() {
             if (!isFinishing && !isDestroyed) {
                 statusText.text = "Обработка остановлена: экран помощника скрыт."
                 if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+                if (::listenButton.isInitialized) {
+                    listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
+                    listenButton.isEnabled = true
+                }
+                if (::vadButton.isInitialized) vadButton.isEnabled = true
+                assistantOrb?.setState(BazOrbState.IDLE)
                 refreshFiles()
             }
         }
