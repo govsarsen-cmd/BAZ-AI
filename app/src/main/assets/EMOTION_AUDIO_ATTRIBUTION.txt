@@ -1,0 +1,39 @@
+BAZ emotion audio assets
+========================
+
+These audio files are downloaded from Wikimedia Commons during the Android build.
+They are included unchanged; the app limits playback to 2.4 seconds.
+
+1. emotion_laugh.ogg
+   Source: https://commons.wikimedia.org/wiki/File:Laughter.ogg
+   Author: ezwa
+   License: Public domain dedication by the author.
+
+2. emotion_chuckle.ogg
+   Source: https://commons.wikimedia.org/wiki/File:En-us-hehe.ogg
+   Author: DroEsperanto
+   License: Public domain dedication by the author.
+
+3. emotion_sigh.ogg
+   Source: https://commons.wikimedia.org/wiki/File:Three_sighs.ogg
+   Author: ezwa
+   License: Public domain dedication by the author.
+
+4. emotion_hmm.ogg
+   Source: https://commons.wikimedia.org/wiki/File:Mmm_sound.ogg
+   Author: Hellric10
+   License: Creative Commons Attribution-ShareAlike 4.0 International
+   License text: https://creativecommons.org/licenses/by-sa/4.0/
+   Changes: No changes to the audio file.
+
+5. emotion_gasp.ogg
+   Source: https://commons.wikimedia.org/wiki/File:Dragon_wheeze.ogg
+   Author: gregoryweir
+   License: Public domain dedication by the author.
+
+6. emotion_snort.ogg
+   Source: https://commons.wikimedia.org/wiki/File:Nl-snort.ogg
+   Author: Marcel Coenders
+   License: Creative Commons Attribution-ShareAlike 3.0 Unported
+   License text: https://creativecommons.org/licenses/by-sa/3.0/
+   Changes: No changes to the audio file.

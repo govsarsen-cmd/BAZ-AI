@@ -25,6 +25,9 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import com.bazassistant.app.ui.BazModelInstallValidation
+import com.bazassistant.app.ui.BazModelFileInstaller
 
 /**
  * Stage 2 proof-of-concept: one-shot offline transcription with GigaAM-v4 CTC E2E.
@@ -55,10 +58,12 @@ class GigaAmTestActivity : Activity() {
     private lateinit var recordButton: Button
     private lateinit var recognizeButton: Button
 
-    @Volatile
-    private var isRecording = false
-    private var audioRecord: AudioRecord? = null
-    private var recordedSamples: FloatArray? = null
+    @Volatile private var isRecording = false
+    @Volatile private var isRecognizing = false
+    @Volatile private var isInstallingFiles = false
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var recordedSamples: FloatArray? = null
+    private val recognitionGeneration = AtomicLong(0L)
     private var recognizer: OfflineRecognizer? = null
     private var pendingStartAfterPermission = false
 
@@ -101,10 +106,11 @@ class GigaAmTestActivity : Activity() {
         root.addView(recognizeButton.withTopMargin(8))
 
         root.addView(makeButton("ОЧИСТИТЬ РЕЗУЛЬТАТ") {
+            recognitionGeneration.incrementAndGet()
             recordedSamples = null
             resultText.text = "Результат появится здесь."
             statusText.text = "Запись очищена из оперативной памяти."
-            recognizeButton.isEnabled = false
+            refreshButtons()
         }.withTopMargin(8))
 
         resultText = makeText("Результат появится здесь.", 17f, palette.primary, true, 18)
@@ -131,20 +137,24 @@ class GigaAmTestActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
+        if (isFinishing || isDestroyed) return
         val uri = data?.data ?: return
         val target = when (requestCode) {
             PICK_MODEL -> modelFile
             PICK_TOKENS -> tokensFile
             else -> return
         }
+        recognitionGeneration.incrementAndGet()
+        isInstallingFiles = true
 
         statusText.text = "Копирую файл в приватную папку BAZ…"
         recordButton.isEnabled = false
         recognizeButton.isEnabled = false
 
-        worker.execute {
-            try {
-                val displayName = queryDisplayName(uri).orEmpty()
+        try {
+            worker.execute {
+                try {
+                    val displayName = queryDisplayName(uri).orEmpty()
                 if (requestCode == PICK_MODEL && displayName.isNotBlank() &&
                     !displayName.endsWith(".onnx", ignoreCase = true)) {
                     throw IllegalArgumentException("Выбран не ONNX-файл: $displayName")
@@ -154,27 +164,37 @@ class GigaAmTestActivity : Activity() {
                     throw IllegalArgumentException("Выбери именно tokens.txt")
                 }
 
-                copyUriToFile(uri, target)
-                if (requestCode == PICK_MODEL && target.length() < 100_000_000L) {
-                    target.delete()
-                    throw IllegalArgumentException("Модель слишком маленькая. Проверь, что выбран model.int8.onnx (~242 МБ).")
-                }
-                if (requestCode == PICK_TOKENS && target.length() < 100L) {
-                    target.delete()
-                    throw IllegalArgumentException("Файл tokens.txt пустой или неполный.")
+                copyUriToFile(uri, target) { candidate ->
+                    when (requestCode) {
+                        PICK_MODEL -> BazModelInstallValidation.isModelReady(candidate)
+                        PICK_TOKENS -> BazModelInstallValidation.isTokensReady(candidate)
+                        else -> false
+                    }
                 }
 
-                releaseRecognizer()
-                runOnUiThread {
-                    refreshFilesStatus()
-                    statusText.text = "Файл скопирован."
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Не удалось скопировать: ${e.message ?: e.javaClass.simpleName}"
-                    refreshButtons()
+                    releaseRecognizer()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        refreshFilesStatus()
+                        statusText.text = "Файл скопирован."
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        statusText.text = "Не удалось скопировать: ${e.message ?: e.javaClass.simpleName}"
+                        refreshButtons()
+                    }
+                } finally {
+                    isInstallingFiles = false
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) refreshButtons()
+                    }
                 }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            isInstallingFiles = false
+            statusText.text = "Экран тестирования уже закрывается."
+            refreshButtons()
         }
     }
 
@@ -188,31 +208,27 @@ class GigaAmTestActivity : Activity() {
         return null
     }
 
-    private fun copyUriToFile(uri: Uri, target: File) {
-        target.parentFile?.mkdirs()
-        val temporary = File(target.parentFile, target.name + ".part")
-        try {
-            val input = contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Android не смог открыть выбранный файл")
-            input.use { source ->
-                FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) }
-            }
-            if (target.exists() && !target.delete()) {
-                throw IllegalStateException("Не удалось заменить старый файл ${target.name}")
-            }
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
-            }
-        } catch (e: Exception) {
-            temporary.delete()
-            throw e
-        }
+    private fun copyUriToFile(uri: Uri, target: File, validate: (File) -> Boolean) {
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Android не смог открыть выбранный файл")
+        val isModel = target.name == BazModelInstallValidation.MODEL_NAME
+        BazModelFileInstaller.install(
+            input = input,
+            target = target,
+            maxBytes = if (isModel) BazModelInstallValidation.MODEL_MAX_BYTES
+                else BazModelInstallValidation.TOKENS_MAX_BYTES,
+            validationError = if (isModel) {
+                "Размер model.int8.onnx должен быть от 100 МБ до 2 ГБ."
+            } else {
+                "Размер tokens.txt должен быть от 100 байт до 20 МБ."
+            },
+            validate = validate
+        )
     }
 
     private fun refreshFilesStatus() {
-        val modelReady = modelFile.isFile && modelFile.length() >= 100_000_000L
-        val tokensReady = tokensFile.isFile && tokensFile.length() >= 100L
+        val modelReady = BazModelInstallValidation.isModelReady(modelFile)
+        val tokensReady = BazModelInstallValidation.isTokensReady(tokensFile)
         filesText.text = buildString {
             append("Модель: ")
             append(if (modelReady) "готова (${modelFile.length() / 1_000_000} МБ)" else "не выбрана")
@@ -223,9 +239,11 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun refreshButtons() {
-        recordButton.isEnabled = !isRecording
+        val busy = isRecording || isRecognizing || isInstallingFiles
+        recordButton.isEnabled = !busy
         recognizeButton.isEnabled = recordedSamples?.isNotEmpty() == true &&
-            modelFile.isFile && tokensFile.isFile && !isRecording
+            BazModelInstallValidation.isModelReady(modelFile) &&
+            BazModelInstallValidation.isTokensReady(tokensFile) && !busy
     }
 
     private fun toggleRecording() {
@@ -269,8 +287,9 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun beginRecording() {
-        if (!modelFile.isFile || !tokensFile.isFile) {
-            statusText.text = "Сначала выбери model.int8.onnx и tokens.txt."
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
+            statusText.text = "Сначала выбери корректные model.int8.onnx и tokens.txt."
             return
         }
 
@@ -303,6 +322,7 @@ class GigaAmTestActivity : Activity() {
             return
         }
 
+        recognitionGeneration.incrementAndGet()
         recordedSamples = null
         val sampleBuffer = FloatArray(SAMPLE_RATE * MAX_RECORD_SECONDS)
         isRecording = true
@@ -340,11 +360,16 @@ class GigaAmTestActivity : Activity() {
                 }
                 recorder.release()
                 if (audioRecord === recorder) audioRecord = null
-                recordedSamples = if (sampleCount > 0) sampleBuffer.copyOf(sampleCount) else null
+                recordedSamples = if (!isFinishing && !isDestroyed && sampleCount > 0) {
+                    sampleBuffer.copyOf(sampleCount)
+                } else {
+                    null
+                }
                 val durationSeconds = sampleCount.toDouble() / SAMPLE_RATE
                 val hitLimit = sampleCount >= sampleBuffer.size
                 val wallCaptureMs = SystemClock.elapsedRealtime() - startedAt
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     recordButton.text = "НАЧАТЬ ЗАПИСЬ ФРАЗЫ"
                     statusText.text = when {
                         captureError != null -> "Ошибка записи: $captureError"
@@ -372,75 +397,111 @@ class GigaAmTestActivity : Activity() {
     }
 
     private fun recognizeRecording() {
-        val samples = recordedSamples
+        if (isRecognizing || isInstallingFiles || isRecording) return
+        val samples = recordedSamples?.copyOf()
         if (samples == null || samples.isEmpty()) {
             statusText.text = "Сначала запиши фразу."
             return
         }
-        if (!modelFile.isFile || !tokensFile.isFile) {
-            statusText.text = "Не найдены модель или tokens.txt. Выбери оба файла ещё раз."
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
+            statusText.text = "Модель или tokens.txt отсутствуют либо имеют неверный размер. Выбери корректные файлы ещё раз."
             return
         }
 
-        recognizeButton.isEnabled = false
-        recordButton.isEnabled = false
+        val requestId = recognitionGeneration.incrementAndGet()
+        isRecognizing = true
+        refreshButtons()
         statusText.text = "Загружаю GigaAM-v4 и распознаю фразу на CPU…"
 
-        worker.execute {
-            var stream: com.k2fsa.sherpa.onnx.OfflineStream? = null
-            try {
-                var initMs = 0L
-                var currentRecognizer = recognizer
-                if (currentRecognizer == null) {
-                    val initStart = SystemClock.elapsedRealtime()
-                    val modelConfig = OfflineModelConfig(
-                        nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
-                        tokens = tokensFile.absolutePath,
-                        numThreads = 3,
-                        debug = false,
-                        provider = "cpu",
-                        modelType = "nemo_ctc"
-                    )
-                    val config = OfflineRecognizerConfig(
-                        featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
-                        modelConfig = modelConfig
-                    )
-                    currentRecognizer = OfflineRecognizer(config = config)
-                    recognizer = currentRecognizer
-                    initMs = SystemClock.elapsedRealtime() - initStart
-                }
-
-                val audioDuration = samples.size.toDouble() / SAMPLE_RATE
-                val decodeStart = SystemClock.elapsedRealtimeNanos()
-                stream = currentRecognizer.createStream()
-                stream.acceptWaveform(samples, sampleRate = SAMPLE_RATE)
-                currentRecognizer.decode(stream)
-                val transcript = currentRecognizer.getResult(stream).text.trim()
-                val decodeMs = (SystemClock.elapsedRealtimeNanos() - decodeStart) / 1_000_000.0
-                val rtf = if (audioDuration > 0.0) (decodeMs / 1000.0) / audioDuration else 0.0
-
-                runOnUiThread {
-                    resultText.text = if (transcript.isBlank()) "(пустой результат)" else transcript
-                    statusText.text = buildString {
-                        append("Готово · GigaAM-v4 CTC E2E INT8\n")
-                        append("Загрузка модели: ${initMs} мс\n")
-                        append("Распознавание: ${"%.0f".format(decodeMs)} мс\n")
-                        append("Длина аудио: ${"%.2f".format(audioDuration)} с\n")
-                        append("RTF: ${"%.3f".format(rtf)}")
-                    }
-                    refreshButtons()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Ошибка GigaAM/sherpa-onnx: ${e.message ?: e.javaClass.simpleName}"
-                    refreshButtons()
-                }
-            } finally {
+        try {
+            worker.execute {
+                var stream: com.k2fsa.sherpa.onnx.OfflineStream? = null
                 try {
-                    stream?.release()
-                } catch (_: Exception) {
+                    if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                        return@execute
+                    }
+
+                    var initMs = 0L
+                    var currentRecognizer = recognizer
+                    if (currentRecognizer == null) {
+                        val initStart = SystemClock.elapsedRealtime()
+                        val modelConfig = OfflineModelConfig(
+                            nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
+                            tokens = tokensFile.absolutePath,
+                            numThreads = 3,
+                            debug = false,
+                            provider = "cpu",
+                            modelType = "nemo_ctc"
+                        )
+                        val config = OfflineRecognizerConfig(
+                            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
+                            modelConfig = modelConfig
+                        )
+                        val created = OfflineRecognizer(config = config)
+                        if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                            created.release()
+                            return@execute
+                        }
+                        recognizer = created
+                        currentRecognizer = created
+                        initMs = SystemClock.elapsedRealtime() - initStart
+                    }
+
+                    val activeRecognizer = currentRecognizer ?: return@execute
+                    if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                        return@execute
+                    }
+
+                    val audioDuration = samples.size.toDouble() / SAMPLE_RATE
+                    val decodeStart = SystemClock.elapsedRealtimeNanos()
+                    val activeStream = activeRecognizer.createStream()
+                    stream = activeStream
+                    activeStream.acceptWaveform(samples, sampleRate = SAMPLE_RATE)
+                    activeRecognizer.decode(activeStream)
+                    if (requestId != recognitionGeneration.get() || isFinishing || isDestroyed) {
+                        return@execute
+                    }
+
+                    val transcript = activeRecognizer.getResult(activeStream).text.trim()
+                    val decodeMs = (SystemClock.elapsedRealtimeNanos() - decodeStart) / 1_000_000.0
+                    val rtf = if (audioDuration > 0.0) (decodeMs / 1000.0) / audioDuration else 0.0
+
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || requestId != recognitionGeneration.get()) {
+                            return@runOnUiThread
+                        }
+                        resultText.text = if (transcript.isBlank()) "(пустой результат)" else transcript
+                        statusText.text = buildString {
+                            append("Готово · GigaAM-v4 CTC E2E INT8\n")
+                            append("Загрузка модели: ${initMs} мс\n")
+                            append("Распознавание: ${"%.0f".format(decodeMs)} мс\n")
+                            append("Длина аудио: ${"%.2f".format(audioDuration)} с\n")
+                            append("RTF: ${"%.3f".format(rtf)}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || requestId != recognitionGeneration.get()) {
+                            return@runOnUiThread
+                        }
+                        statusText.text = "Ошибка GigaAM/sherpa-onnx: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                } finally {
+                    try {
+                        stream?.release()
+                    } catch (_: Exception) {
+                    }
+                    isRecognizing = false
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) refreshButtons()
+                    }
                 }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            isRecognizing = false
+            statusText.text = "Обработчик распознавания уже остановлен."
+            refreshButtons()
         }
     }
 
@@ -453,12 +514,17 @@ class GigaAmTestActivity : Activity() {
     }
 
     override fun onDestroy() {
+        recognitionGeneration.incrementAndGet()
         isRecording = false
+        isRecognizing = false
+        isInstallingFiles = false
+        recordedSamples = null
         try {
             audioRecord?.stop()
         } catch (_: Exception) {
         }
-        worker.execute { releaseRecognizer() }
+        audioRecord = null
+        runCatching { worker.execute { releaseRecognizer() } }
         worker.shutdown()
         super.onDestroy()
     }

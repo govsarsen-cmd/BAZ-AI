@@ -28,7 +28,9 @@ class AiCredentialStore(context: Context) {
     @Synchronized
     fun save(provider: AiProvider, apiKey: String, accountId: String? = null) {
         val normalizedKey = apiKey.trim()
-        require(normalizedKey.length >= 12) { "API-ключ выглядит слишком коротким." }
+        require(normalizedKey.length in MIN_API_KEY_LENGTH..MAX_API_KEY_LENGTH) {
+            "Длина API-ключа не подходит."
+        }
         val normalizedAccount = accountId?.trim().orEmpty()
         if (provider.requiresAccountId) {
             require(ACCOUNT_ID.matches(normalizedAccount)) {
@@ -56,6 +58,10 @@ class AiCredentialStore(context: Context) {
         if (encoded == null) {
             return migrateLegacyOpenRouter(provider)
         }
+        if (encoded.length > MAX_ENCODED_CREDENTIAL_CHARS) {
+            clear(provider)
+            return null
+        }
         val packed = try {
             Base64.decode(encoded, Base64.NO_WRAP)
         } catch (_: Exception) {
@@ -66,7 +72,12 @@ class AiCredentialStore(context: Context) {
             clear(provider)
             return null
         }
-        val key = getExistingKey(provider) ?: run {
+        val key = try {
+            getExistingKey(provider)
+        } catch (_: Exception) {
+            clear(provider)
+            return null
+        } ?: run {
             clearStoredValue(provider)
             return null
         }
@@ -82,14 +93,17 @@ class AiCredentialStore(context: Context) {
             )
             val apiKey = json.optString("api_key").trim()
             val accountId = json.optString("account_id").trim().ifBlank { null }
-            if (apiKey.length < 12 || (provider.requiresAccountId && (accountId == null || !ACCOUNT_ID.matches(accountId)))) {
+            if (apiKey.length !in MIN_API_KEY_LENGTH..MAX_API_KEY_LENGTH ||
+                (provider.requiresAccountId && (accountId == null || !ACCOUNT_ID.matches(accountId)))) {
                 clear(provider)
                 null
             } else {
                 AiProviderCredentials(apiKey, accountId)
             }
         } catch (_: Exception) {
-            clearStoredValue(provider)
+            // Remove both the unusable ciphertext and its Keystore alias so the user can
+            // save a fresh credential instead of repeatedly hitting the same decrypt error.
+            clear(provider)
             null
         }
     }
@@ -154,6 +168,9 @@ class AiCredentialStore(context: Context) {
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_LENGTH = 12
+        const val MIN_API_KEY_LENGTH = 12
+        const val MAX_API_KEY_LENGTH = 4096
+        const val MAX_ENCODED_CREDENTIAL_CHARS = 16_384
         val ACCOUNT_ID = Regex("(?i)^[0-9a-f]{32}$")
     }
 }

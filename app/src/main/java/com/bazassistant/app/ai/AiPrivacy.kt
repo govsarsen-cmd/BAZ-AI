@@ -12,16 +12,19 @@ object AiPrivacy {
         Regex("(?i)\\bgsk_[A-Za-z0-9_-]{20,}\\b"),
         // Google AI Studio keys and common provider / source-control tokens.
         Regex("(?i)\\bAIza[0-9A-Za-z_-]{20,}\\b"),
+        // Newer Google AI Studio auth keys use the AQ. prefix.
+        Regex("(?i)\\bAQ\\.[A-Za-z0-9_-]{20,}\\b"),
         Regex("(?i)\\bsk-[A-Za-z0-9_-]{16,}\\b"),
         Regex("(?i)\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
         Regex("(?i)\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"),
         Regex("(?i)\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"),
         Regex("(?i)\\bya29\\.[A-Za-z0-9_-]{20,}\\b"),
         Regex("(?i)\\b(authorization\\s*[:=]\\s*bearer|bearer)\\s+[A-Za-z0-9._~+/-]{16,}"),
-        Regex("(?i)\\b(api[- ]?ключ|api[- ]?key|пароль|токен|token|секретный ключ|secret)\\b\\s*[:=]\\s*\\S+"),
+        // Do not use Java's ASCII-oriented word boundary around Russian words.
+        Regex("(?i)(?<![\\p{L}\\p{N}_])(api[- _]?ключ|api[- _]?key|пароль|токен|token|секретный ключ|secret)(?![\\p{L}\\p{N}_])\\s*[:=]\\s*\\S+"),
         Regex("-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-        Regex("(?i)\\b(номер карты|банковский сч[её]т|cvv|cvc|паспорт|снилс)\\b"),
-        Regex("(?i)\\b(диагноз|болезнь|лекарств|медицин|результат анализов|симптомы)\\b")
+        Regex("(?i)(?<![\\p{L}\\p{N}_])(номер\\s+карты|банковский\\s+сч[её]т|cvv|cvc|паспорт|снилс)(?![\\p{L}\\p{N}_])"),
+        Regex("(?i)(?<![\\p{L}\\p{N}_])(диагноз|болезнь|лекарств\\p{L}*|медицин\\p{L}*|результат\\s+анализов|симптом\\p{L}*)(?![\\p{L}\\p{N}_])")
     )
 
     fun isCloudTextAllowed(context: Context): Boolean = context.applicationContext

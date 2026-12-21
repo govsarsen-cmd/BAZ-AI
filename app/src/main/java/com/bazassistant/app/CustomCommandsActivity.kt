@@ -98,12 +98,16 @@ class CustomCommandsActivity : Activity() {
     private fun saveCommand() {
         val phrase = phraseInput.text.toString().trim()
         val steps = stepsInput.text.toString().lines().map { it.trim() }.filter { it.isNotBlank() }
-        if (phrase.length < 3) {
-            status.text = "Фраза должна содержать хотя бы 3 символа."
+        if (phrase.length !in 3..72) {
+            status.text = "Фраза должна содержать от 3 до 72 символов."
             return
         }
         if (steps.isEmpty() || steps.size > 6) {
             status.text = "Добавь от одного до шести действий."
+            return
+        }
+        if (steps.any { it.length > 180 }) {
+            status.text = "Каждая команда должна содержать не более 180 символов."
             return
         }
         val invalid = steps.firstOrNull { !engine.isAllowedCustomAction(it) }
@@ -159,6 +163,11 @@ class CustomCommandsActivity : Activity() {
             card.addView(buttons, params(8))
             listContainer.addView(card, params(8))
         }
+    }
+
+    override fun onDestroy() {
+        engine.shutdown()
+        super.onDestroy()
     }
 
     private fun label(value: String, size: Float, color: Int, bold: Boolean, top: Int = 0): TextView =

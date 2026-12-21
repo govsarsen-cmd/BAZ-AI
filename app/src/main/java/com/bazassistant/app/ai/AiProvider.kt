@@ -25,7 +25,7 @@ enum class AiProvider(
         id = "cloudflare",
         displayName = "Cloudflare Workers AI",
         defaultModel = "@cf/zai-org/glm-4.7-flash",
-        models = listOf("@cf/zai-org/glm-4.7-flash", "@cf/moonshotai/kimi-k2.6"),
+        models = listOf("@cf/zai-org/glm-4.7-flash", "@cf/google/gemma-4-26b-a4b-it"),
         requiresAccountId = true
     ),
     OPENROUTER(
@@ -50,6 +50,7 @@ object AiProviderSettings {
     private const val PREFS = "baz_ai_provider_settings"
     private const val KEY_PROVIDER = "selected_provider"
     private const val KEY_BEZMEZHAU_DNS = "bezmezhau_dns_enabled"
+    private const val KEY_GEMINI_GOOGLE_SEARCH = "gemini_google_search_enabled"
 
     fun selection(context: android.content.Context): AiProviderSelection {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
@@ -66,6 +67,16 @@ object AiProviderSettings {
     fun setBezmezhauDnsEnabled(context: android.content.Context, enabled: Boolean) {
         context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_BEZMEZHAU_DNS, enabled).apply()
+    }
+
+    /** Google Search is a separate, opt-in data-sharing feature and is disabled by default. */
+    fun isGeminiGoogleSearchEnabled(context: android.content.Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getBoolean(KEY_GEMINI_GOOGLE_SEARCH, false)
+
+    fun setGeminiGoogleSearchEnabled(context: android.content.Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_GEMINI_GOOGLE_SEARCH, enabled).apply()
     }
 
     fun setProvider(context: android.content.Context, provider: AiProvider) {

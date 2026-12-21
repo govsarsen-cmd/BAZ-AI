@@ -10,6 +10,7 @@ import java.util.Locale
  */
 class ArithmeticExpressionParser {
     fun evaluate(raw: String): Double? {
+        if (raw.length > MAX_EXPRESSION_LENGTH) return null
         val expression = raw.lowercase(Locale.ROOT)
             .replace(Regex("\\s+плюс\\s+"), "+")
             .replace(Regex("\\s+минус\\s+"), "-")
@@ -32,13 +33,34 @@ class ArithmeticExpressionParser {
                 tokens += BigDecimal.valueOf(number).stripTrailingZeros().toPlainString()
             }
         }
-        if (tokens.isEmpty()) return null
+        if (tokens.isEmpty() || tokens.size > MAX_TOKENS) return null
+
+        var nestingDepth = 0
+        for (token in tokens) {
+            when (token) {
+                "(" -> {
+                    nestingDepth++
+                    if (nestingDepth > MAX_NESTING_DEPTH) return null
+                }
+                ")" -> {
+                    nestingDepth--
+                    if (nestingDepth < 0) return null
+                }
+            }
+        }
+        if (nestingDepth != 0) return null
 
         return runCatching {
             val parser = Parser(tokens)
             val result = parser.expression()
             if (!parser.isAtEnd()) null else result.takeIf { it.isFinite() }
         }.getOrNull()
+    }
+
+    private companion object {
+        const val MAX_EXPRESSION_LENGTH = 256
+        const val MAX_TOKENS = 128
+        const val MAX_NESTING_DEPTH = 32
     }
 
     private class Parser(private val tokens: List<String>) {

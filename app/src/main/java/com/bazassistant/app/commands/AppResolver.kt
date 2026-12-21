@@ -26,6 +26,7 @@ class AppResolver(context: Context) {
     private val packageManager = appContext.packageManager
     private val prefs = appContext.getSharedPreferences("baz_app_resolver", Context.MODE_PRIVATE)
     @Volatile private var cachedApps: List<ResolvedApp>? = null
+    @Volatile private var receiverRegistered = false
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) = invalidateCache()
@@ -38,13 +39,26 @@ class AppResolver(context: Context) {
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_EXPORTED)
-            else @Suppress("DEPRECATION") appContext.registerReceiver(packageReceiver, filter)
-        }
+        receiverRegistered = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.registerReceiver(packageReceiver, filter)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     fun invalidateCache() { cachedApps = null }
+
+    @Synchronized
+    fun close() {
+        if (!receiverRegistered) return
+        receiverRegistered = false
+        runCatching { appContext.unregisterReceiver(packageReceiver) }
+        cachedApps = null
+    }
 
     fun installedLaunchableApps(): List<ResolvedApp> {
         cachedApps?.let { return it }
@@ -61,7 +75,9 @@ class AppResolver(context: Context) {
         (resolveDetailed(query) as? AppResolution.Found)?.app
 
     fun resolveDetailed(query: String): AppResolution {
+        if (query.length > MAX_QUERY_LENGTH) return AppResolution.Unknown
         val wanted = normalize(query)
+        if (wanted.length > MAX_QUERY_LENGTH) return AppResolution.Unknown
         if (wanted.isBlank()) return AppResolution.Unknown
         val apps = installedLaunchableApps()
         val savedPackage = prefs.getString("alias:$wanted", null)
@@ -87,6 +103,7 @@ class AppResolver(context: Context) {
     }
 
     fun resolveFromCommand(text: String): ResolvedApp? {
+        if (text.length > MAX_QUERY_LENGTH) return null
         val normalized = normalize(text)
         val verbs = listOf("открой ", "запусти ", "покажи ", "открыть ", "зайди в ")
         val prefix = verbs.firstOrNull { normalized.startsWith(it) } ?: return null
@@ -95,6 +112,7 @@ class AppResolver(context: Context) {
     }
 
     fun rememberAlias(alias: String, app: ResolvedApp) {
+        if (alias.length > MAX_QUERY_LENGTH) return
         val key = normalize(alias)
         if (key.isNotBlank()) prefs.edit().putString("alias:$key", app.packageName).apply()
     }
@@ -106,13 +124,15 @@ class AppResolver(context: Context) {
     }
 
     fun setPendingAlias(alias: String, candidates: List<ResolvedApp> = emptyList()) {
-        val json = JSONArray().apply { candidates.forEach { put(it.packageName) } }
+        if (alias.length > MAX_QUERY_LENGTH) return
+        val json = JSONArray().apply { candidates.take(3).forEach { put(it.packageName) } }
         prefs.edit().putString("pending_alias", normalize(alias))
             .putString("pending_candidates", json.toString()).apply()
     }
 
     /** Returns a response only when the user's reply resolves the pending app question. */
     fun consumePendingAnswer(raw: String): String? {
+        if (raw.length > MAX_QUERY_LENGTH) return null
         val alias = prefs.getString("pending_alias", null) ?: return null
         val answer = normalize(raw)
         val candidatePackages = runCatching {
@@ -192,6 +212,8 @@ class AppResolver(context: Context) {
     }
 
     companion object {
+        private const val MAX_QUERY_LENGTH = 120
+
         private val commonAliases = mapOf(
             "телега" to "telegram", "телеграм" to "telegram", "телеграмм" to "telegram",
             "ютуб" to "youtube", "ютюб" to "youtube", "хром" to "chrome",

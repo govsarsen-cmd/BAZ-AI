@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import java.util.WeakHashMap
 
 /** Plays short prerecorded human vocal reactions bundled as OGG resources. */
 class EmotionEffectPlayer(context: Context) {
@@ -14,6 +15,7 @@ class EmotionEffectPlayer(context: Context) {
     private var activePlayer: MediaPlayer? = null
     private var stopTask: Runnable? = null
     private var completion: (() -> Unit)? = null
+    private val releasedPlayers = WeakHashMap<MediaPlayer, Boolean>()
 
     private val resourceNames = mapOf(
         "laugh" to "emotion_laugh",
@@ -31,44 +33,54 @@ class EmotionEffectPlayer(context: Context) {
         if (resourceId == 0) return false
 
         stop()
+        var candidate: MediaPlayer? = null
         return try {
             val uri = Uri.parse("android.resource://${appContext.packageName}/$resourceId")
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                setDataSource(appContext, uri)
-                setOnPreparedListener { prepared ->
-                    if (activePlayer !== prepared) {
-                        prepared.release()
-                        return@setOnPreparedListener
-                    }
+            val player = MediaPlayer().also { candidate = it }
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            // Keep a local owner until all synchronous setup calls have succeeded. If
+            // setDataSource or listener registration throws, the candidate is still released.
+            player.setDataSource(appContext, uri)
+            player.setOnPreparedListener { prepared ->
+                if (activePlayer !== prepared) {
+                    releaseOnce(prepared)
+                    return@setOnPreparedListener
+                }
+                try {
                     prepared.start()
-                    val stop = Runnable {
-                        if (activePlayer === prepared) finish(prepared, notify = true)
-                    }
-                    stopTask = stop
-                    // Source recordings may contain several takes; cap a reaction at 2.4 seconds.
-                    main.postDelayed(stop, 2_400L)
+                } catch (_: Exception) {
+                    finish(prepared, notify = true)
+                    return@setOnPreparedListener
                 }
-                setOnCompletionListener { completed ->
-                    if (activePlayer === completed) finish(completed, notify = true)
-                    else completed.release()
+                val stop = Runnable {
+                    if (activePlayer === prepared) finish(prepared, notify = true)
                 }
-                setOnErrorListener { failed, _, _ ->
-                    if (activePlayer === failed) finish(failed, notify = true)
-                    else failed.release()
-                    true
-                }
+                stopTask = stop
+                // Source recordings may contain several takes; cap a reaction at 2.4 seconds.
+                main.postDelayed(stop, 2_400L)
             }
+            player.setOnCompletionListener { completed ->
+                if (activePlayer === completed) finish(completed, notify = true)
+                else releaseOnce(completed)
+            }
+            player.setOnErrorListener { failed, _, _ ->
+                if (activePlayer === failed) finish(failed, notify = true)
+                else releaseOnce(failed)
+                true
+            }
+
             activePlayer = player
             completion = onComplete
+            candidate = null // Ownership has moved to activePlayer/its lifecycle callbacks.
             player.prepareAsync()
             true
         } catch (_: Exception) {
+            candidate?.let(::releaseOnce)
             stop()
             false
         }
@@ -79,10 +91,22 @@ class EmotionEffectPlayer(context: Context) {
         activePlayer = null
         stopTask?.let(main::removeCallbacks)
         stopTask = null
-        try { player.release() } catch (_: Exception) { }
+        releaseOnce(player)
         val callback = if (notify) completion else null
         completion = null
-        callback?.invoke()
+        if (callback != null) runCatching(callback)
+    }
+
+    private fun releaseOnce(player: MediaPlayer) {
+        val shouldRelease = synchronized(releasedPlayers) {
+            if (releasedPlayers.containsKey(player)) {
+                false
+            } else {
+                releasedPlayers[player] = true
+                true
+            }
+        }
+        if (shouldRelease) runCatching { player.release() }
     }
 
     /** Stops immediately and intentionally does not invoke the completion callback. */
@@ -98,7 +122,7 @@ class EmotionEffectPlayer(context: Context) {
             } catch (_: IllegalStateException) {
                 // Player may still be preparing.
             } finally {
-                try { player.release() } catch (_: Exception) { }
+                releaseOnce(player)
             }
         }
     }

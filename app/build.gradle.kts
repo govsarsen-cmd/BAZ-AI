@@ -1,3 +1,6 @@
+import java.io.File
+import java.net.URL
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -42,6 +45,14 @@ val downloadEmotionSounds by tasks.registering {
     doLast {
         val rawDir = emotionSoundResources.get().dir("raw").asFile
         rawDir.mkdirs()
+        fun isValidOgg(file: File): Boolean {
+            if (!file.isFile || file.length() < 1_000L) return false
+            return file.inputStream().use { input ->
+                val header = ByteArray(4)
+                input.read(header) == 4 && header.contentEquals(byteArrayOf(79, 103, 103, 83))
+            }
+        }
+
         val sources = mapOf(
             "emotion_laugh.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Laughter.ogg",
             "emotion_chuckle.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/En-us-hehe.ogg",
@@ -50,24 +61,53 @@ val downloadEmotionSounds by tasks.registering {
             "emotion_gasp.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Dragon_wheeze.ogg",
             "emotion_snort.ogg" to "https://commons.wikimedia.org/wiki/Special:Redirect/file/Nl-snort.ogg"
         )
+
         sources.forEach { (fileName, sourceUrl) ->
-            val target = java.io.File(rawDir, fileName)
-            if (!target.isFile || target.length() < 1_000L) {
-                val connection = java.net.URL(sourceUrl).openConnection().apply {
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    setRequestProperty("User-Agent", "BAZ-Android/1.0 (emotion sound assets)")
+            val target = File(rawDir, fileName)
+            if (!isValidOgg(target)) {
+                var downloaded = false
+                var lastError: Exception? = null
+
+                for (attempt in 1..3) {
+                    val temporary = File(rawDir, "$fileName.download")
+                    try {
+                        val connection = URL(sourceUrl).openConnection().apply {
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                            setRequestProperty("User-Agent", "BAZ-Android/1.0 (emotion sound assets)")
+                        }
+                        connection.getInputStream().use { input ->
+                            temporary.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (!isValidOgg(temporary)) {
+                            throw IllegalStateException("Downloaded audio asset is not a valid OGG file: $fileName")
+                        }
+                        if (target.exists()) target.delete()
+                        check(temporary.renameTo(target)) { "Could not move downloaded asset into place: $fileName" }
+                        downloaded = true
+                        break
+                    } catch (error: Exception) {
+                        lastError = error
+                        temporary.delete()
+                        if (attempt < 3) Thread.sleep(1_000L * attempt)
+                    }
                 }
-                connection.getInputStream().use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+
+                if (!downloaded) {
+                    // Never substitute a different reaction sound: a valid OGG file can
+                    // still be the wrong asset for this emotion and produce misleading UI.
+                    throw IllegalStateException(
+                        "Could not download emotion audio asset after 3 attempts: $fileName",
+                        lastError
+                    )
                 }
             }
-            check(target.length() > 1_000L) { "Emotion audio asset is missing or too small: $fileName" }
+            check(isValidOgg(target)) { "Emotion audio asset is missing or invalid: $fileName" }
         }
     }
 }
 
-android.sourceSets.getByName("main").res.srcDir(emotionSoundResources)
+android.sourceSets.getByName("main").res.srcDir(emotionSoundResources.get().asFile)
 tasks.named("preBuild").configure {
     dependsOn(downloadEmotionSounds)
 }
@@ -84,6 +124,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation("junit:junit:4.13.2")
+    // Android local unit tests run against mock android.jar; provide a real JSON implementation.
+    testImplementation("org.json:json:20240303")
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     implementation("androidx.core:core:1.17.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

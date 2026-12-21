@@ -11,6 +11,8 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.method.LinkMovementMethod
+import android.text.util.Linkify
 import android.provider.OpenableColumns
 import android.view.ViewGroup
 import android.widget.Button
@@ -30,8 +32,12 @@ import java.io.FileOutputStream
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 import com.bazassistant.app.commands.LocalCommandEngine
 import com.bazassistant.app.performance.PerfMonitor
+import com.bazassistant.app.ui.BazModelInstallValidation
+import com.bazassistant.app.ui.BazModelFileInstaller
 import com.bazassistant.app.voice.synthesis.AndroidSpeechOutput
 import com.bazassistant.app.ai.AiChatMessage
 import com.bazassistant.app.ai.AiSettingsActivity
@@ -41,6 +47,8 @@ import com.bazassistant.app.ai.AiProviderSettings
 import com.bazassistant.app.ai.OpenRouterQuota
 import com.bazassistant.app.ai.AiPrivacy
 import com.bazassistant.app.ai.AiProviderStreamListener
+import com.bazassistant.app.ai.AiGroundingFormatter
+import com.bazassistant.app.ai.AiGroundingSource
 import okhttp3.Call
 import android.view.View
 import kotlin.math.abs
@@ -68,6 +76,12 @@ class VoiceLoopActivity : Activity() {
     }
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val requestGeneration = AtomicLong(0L)
+    // Keep the native recognizer single-owner even after a request is invalidated.
+    private val processingOwner = AtomicLong(0L)
+    private val aiCallLock = Any()
+    @Volatile private var isProcessing = false
+    @Volatile private var activeAiCall: Call? = null
     private val modelFile: File by lazy { File(filesDir, "models/gigaam-v4/model.int8.onnx") }
     private val tokensFile: File by lazy { File(filesDir, "models/gigaam-v4/tokens.txt") }
     private val vadFile: File by lazy { File(filesDir, "models/gigaam-v4/silero_vad.int8.onnx") }
@@ -91,8 +105,52 @@ class VoiceLoopActivity : Activity() {
     // BAZ_STAGE6_MULTIPROVIDER
     private lateinit var aiCredentialStore: AiCredentialStore
     private lateinit var aiProviderClient: AiProviderClient
-    private var activeAiCall: Call? = null
     private val aiHistory = mutableListOf<AiChatMessage>()
+
+    private fun cancelActiveAiCall() {
+        val call = synchronized(aiCallLock) {
+            activeAiCall.also { activeAiCall = null }
+        }
+        call?.cancel()
+    }
+
+    private fun assignActiveAiCall(requestId: Long, call: Call) {
+        val stale = synchronized(aiCallLock) {
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) true
+            else {
+                activeAiCall = call
+                false
+            }
+        }
+        if (stale) {
+            call.cancel()
+            finishProcessing(requestId)
+        }
+    }
+
+    private fun clearActiveAiCall(requestId: Long) {
+        synchronized(aiCallLock) {
+            if (requestId == requestGeneration.get()) activeAiCall = null
+        }
+    }
+
+    private fun beginProcessing(requestId: Long): Boolean {
+        if (!processingOwner.compareAndSet(0L, requestId)) return false
+        isProcessing = true
+        return true
+    }
+
+    private fun finishProcessing(requestId: Long) {
+        // Old requests may finish after cancellation; only their own token can free the slot.
+        if (processingOwner.compareAndSet(requestId, 0L)) {
+            isProcessing = false
+            runOnUiThread {
+                // Even a stale request must refresh enabled controls after releasing its
+                // own slot; it may not update transcript/status or touch another request.
+                if (!isFinishing && !isDestroyed) refreshFiles()
+            }
+        }
+    }
     private lateinit var cancelAiButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -161,9 +219,19 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeButton("ЭКСПОРТ МЕТРИК CSV") { PerfMonitor.exportAndShare(this) }, topParams(8))
         root.addView(makeButton("P50 / P95 · СТАТИСТИКА") { AlertDialog.Builder(this).setTitle("BAZ Performance").setMessage(PerfMonitor.report()).setPositiveButton("Закрыть", null).show() }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
+            val owner = processingOwner.get()
+            val cloudWasActive = synchronized(aiCallLock) { activeAiCall != null }
+            requestGeneration.incrementAndGet()
+            cancelActiveAiCall()
             aiHistory.clear()
+            isListening = false
+            try { audioRecord?.stop() } catch (_: Exception) { }
+            // Native ASR keeps its slot until decode actually returns.
+            if (cloudWasActive && owner != 0L) finishProcessing(owner)
+            speechOutput.stop()
             interpretationText.text = "Контекст разговора очищен."
             statusText.text = "Локальный контекст очищен."
+            refreshFiles()
         }, topParams(8))
         cancelAiButton = makeButton("ОТМЕНИТЬ AI-ЗАПРОС") { cancelAiRequest() }.apply {
             visibility = View.GONE
@@ -175,6 +243,9 @@ class VoiceLoopActivity : Activity() {
         root.addView(transcriptText)
         root.addView(makeText("ЛОКАЛЬНОЕ ПОНИМАНИЕ BAZ", 12f, palette.accent, true, 20))
         interpretationText = makeText("Пока команды не выполняются. Здесь будет показано, что именно понял BAZ.", 15f, palette.primary, false, 6)
+        interpretationText.autoLinkMask = Linkify.WEB_URLS
+        interpretationText.linksClickable = true
+        interpretationText.movementMethod = LinkMovementMethod.getInstance()
         root.addView(interpretationText)
         root.addView(makeButton("ОЧИСТИТЬ РЕЗУЛЬТАТ") {
             transcriptText.text = "Здесь появится текст твоей команды."
@@ -334,10 +405,8 @@ class VoiceLoopActivity : Activity() {
                 if (name.isNotBlank() && !name.endsWith(".onnx", ignoreCase = true)) {
                     throw IllegalArgumentException("Выбери ONNX-файл silero_vad.int8.onnx")
                 }
-                copyUriToFile(uri, vadFile)
-                if (vadFile.length() !in 50_000L..2_000_000L) {
-                    vadFile.delete()
-                    throw IllegalArgumentException("Размер VAD-модели выглядит неверным. Нужен silero_vad.int8.onnx (~208 КБ).")
+                copyUriToFile(uri, vadFile) { candidate ->
+                    BazModelInstallValidation.isVadReady(candidate)
                 }
                 runOnUiThread {
                     refreshFiles()
@@ -362,33 +431,27 @@ class VoiceLoopActivity : Activity() {
         return null
     }
 
-    private fun copyUriToFile(uri: Uri, target: File) {
-        target.parentFile?.mkdirs()
-        val temporary = File(target.parentFile, target.name + ".part")
-        try {
-            val input = contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Android не смог открыть выбранный файл")
-            input.use { source -> FileOutputStream(temporary).use { output -> source.copyTo(output, 64 * 1024) } }
-            if (target.exists() && !target.delete()) throw IllegalStateException("Не удалось заменить старый VAD-файл")
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
-            }
-        } catch (e: Exception) {
-            temporary.delete()
-            throw e
-        }
+    private fun copyUriToFile(uri: Uri, target: File, validate: (File) -> Boolean) {
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Android не смог открыть выбранный файл")
+        BazModelFileInstaller.install(
+            input = input,
+            target = target,
+            maxBytes = BazModelInstallValidation.VAD_MAX_BYTES,
+            validationError = "Размер Silero VAD не соответствует допустимому диапазону 50 КБ–2 МБ.",
+            validate = validate
+        )
     }
 
     private fun refreshFiles() {
-        val modelOk = modelFile.isFile && modelFile.length() > 100_000_000L
-        val tokensOk = tokensFile.isFile && tokensFile.length() >= 100L
-        val vadOk = vadFile.isFile && vadFile.length() in 50_000L..2_000_000L
+        val modelOk = BazModelInstallValidation.isModelReady(modelFile)
+        val tokensOk = BazModelInstallValidation.isTokensReady(tokensFile)
+        val vadOk = BazModelInstallValidation.isVadReady(vadFile)
         filesText.text = "GigaAM-v4: ${if (modelOk) "готова" else "не найдена — сначала выбери её на экране Stage 2"}\n" +
             "Tokens: ${if (tokensOk) "готовы" else "не найдены — выбери их на экране Stage 2"}\n" +
             "Silero VAD: ${if (vadOk) "готов" else "нужно выбрать файл"}"
         vadButton.isEnabled = !isListening
-        listenButton.isEnabled = !isListening && modelOk && tokensOk && vadOk
+        listenButton.isEnabled = !isListening && !isProcessing && modelOk && tokensOk && vadOk
     }
 
     private fun toggleListening() {
@@ -396,12 +459,21 @@ class VoiceLoopActivity : Activity() {
             stopListeningByUser()
             return
         }
-        if (!modelFile.isFile || !tokensFile.isFile) {
-            statusText.text = "Сначала открой экран Stage 2 и выбери модель GigaAM-v4 и tokens.txt."
+        if (isProcessing) {
+            statusText.text = "Предыдущая фраза ещё обрабатывается. Подожди завершения."
             return
         }
-        if (!vadFile.isFile) {
-            statusText.text = "Сначала выбери silero_vad.int8.onnx."
+        if (captureThread?.isAlive == true) {
+            statusText.text = "Завершаю предыдущую обработку. Подожди пару секунд."
+            return
+        }
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile)) {
+            statusText.text = "Сначала открой экран Stage 2 и выбери корректные модель GigaAM-v4 и tokens.txt."
+            return
+        }
+        if (!BazModelInstallValidation.isVadReady(vadFile)) {
+            statusText.text = "Сначала выбери корректный silero_vad.int8.onnx."
             return
         }
         val stage1Running = getSharedPreferences(MicTestService.PREFS_NAME, MODE_PRIVATE)
@@ -434,8 +506,18 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun startListening() {
-        activeAiCall?.cancel()
-        activeAiCall = null
+        if (isProcessing || isFinishing || isDestroyed) return
+        if (!BazModelInstallValidation.isModelReady(modelFile) ||
+            !BazModelInstallValidation.isTokensReady(tokensFile) ||
+            !BazModelInstallValidation.isVadReady(vadFile)
+        ) {
+            isListening = false
+            statusText.text = "Файлы GigaAM, tokens.txt или Silero VAD отсутствуют либо имеют неверный размер."
+            refreshFiles()
+            return
+        }
+        val requestId = requestGeneration.incrementAndGet()
+        cancelActiveAiCall()
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         speechOutput.stop()
         isListening = true
@@ -447,7 +529,7 @@ class VoiceLoopActivity : Activity() {
         statusText.text = "Слушаю… произнеси одну команду и сделай паузу примерно полсекунды."
         transcriptText.text = "Слушаю микрофон…"
         interpretationText.text = "Жду конец фразы по Silero VAD."
-        captureThread = Thread({ captureWithVadAndRecognize() }, "BAZ-Stage4-VoiceLoop").apply {
+        captureThread = Thread({ captureWithVadAndRecognize(requestId) }, "BAZ-Stage4-VoiceLoop").apply {
             isDaemon = true
             start()
         }
@@ -461,7 +543,7 @@ class VoiceLoopActivity : Activity() {
         listenButton.isEnabled = false
     }
 
-    private fun captureWithVadAndRecognize() {
+    private fun captureWithVadAndRecognize(requestId: Long) {
         var vad: Vad? = null
         var recorder: AudioRecord? = null
         var speechSamples: FloatArray? = null
@@ -502,6 +584,7 @@ class VoiceLoopActivity : Activity() {
             }
             recorder = localRecorder
             audioRecord = localRecorder
+            if (isFinishing || isDestroyed || !isListening || requestId != requestGeneration.get()) return
             localRecorder.startRecording()
 
             val shortBuffer = ShortArray(VAD_WINDOW)
@@ -509,7 +592,7 @@ class VoiceLoopActivity : Activity() {
             var filled = 0
             var absoluteLevelSum = 0f
             var lastLevelUpdate = 0L
-            while (isListening && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
+            while (isListening && requestId == requestGeneration.get() && SystemClock.elapsedRealtime() - captureStart < MAX_LISTEN_SECONDS * 1000L) {
                 val count = localRecorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
                     if (!isListening) break
@@ -527,7 +610,7 @@ class VoiceLoopActivity : Activity() {
                         if (now - lastLevelUpdate >= 96L) {
                             val level = (absoluteLevelSum / VAD_WINDOW * 4.2f).coerceIn(0f, 1f)
                             runOnUiThread {
-                                if (isListening) assistantOrb?.setInputLevel(level)
+                                if (!isFinishing && !isDestroyed && isListening && requestId == requestGeneration.get()) assistantOrb?.setInputLevel(level)
                             }
                             lastLevelUpdate = now
                         }
@@ -535,7 +618,7 @@ class VoiceLoopActivity : Activity() {
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
-                            runOnUiThread { statusText.text = "Речь обнаружена. Жду конец фразы…" }
+                            runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) statusText.text = "Речь обнаружена. Жду конец фразы…" }
                         }
                         if (!vad.empty()) {
                             val segment = vad.front()
@@ -562,19 +645,20 @@ class VoiceLoopActivity : Activity() {
         } catch (e: Exception) {
             captureError = e.message ?: e.javaClass.simpleName
         } finally {
-            isListening = false
+            if (requestId == requestGeneration.get()) isListening = false
             try { if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder?.stop() } catch (_: Exception) { }
             try { recorder?.release() } catch (_: Exception) { }
             if (audioRecord === recorder) audioRecord = null
             try { vad?.release() } catch (_: Exception) { }
         }
 
-        runOnUiThread { assistantOrb?.setInputLevel(0f) }
+        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+        runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) assistantOrb?.setInputLevel(0f) }
         val samples = speechSamples
-        if (isFinishing || isDestroyed) return
         if (captureError != null) {
-            runOnUiThread { assistantOrb?.setState(BazOrbState.IDLE) }
             runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
+                assistantOrb?.setState(BazOrbState.IDLE)
                 statusText.text = "Ошибка микрофона/VAD: $captureError"
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
                 refreshFiles()
@@ -583,6 +667,7 @@ class VoiceLoopActivity : Activity() {
         }
         if (samples == null || samples.size < SAMPLE_RATE / 5) {
             runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
                 assistantOrb?.setState(BazOrbState.IDLE)
                 statusText.text = if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче и сделать паузу." else "Речь не обнаружена. Нажми кнопку и произнеси команду ещё раз."
                 listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
@@ -590,19 +675,28 @@ class VoiceLoopActivity : Activity() {
             }
             return
         }
-        recognizeAndInterpret(samples)
+        if (!beginProcessing(requestId)) return
+        runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) refreshFiles() }
+        recognizeAndInterpret(samples, requestId)
     }
 
-    private fun recognizeAndInterpret(samples: FloatArray) {
+    private fun recognizeAndInterpret(samples: FloatArray, requestId: Long) {
         try {
-            runOnUiThread {
-                assistantOrb?.setState(BazOrbState.PROCESSING)
-                statusText.text = "Распознаю фразу локально на GigaAM-v4…"
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
             }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
+                    assistantOrb?.setState(BazOrbState.PROCESSING)
+                    statusText.text = "Распознаю фразу локально на GigaAM-v4…"
+                }
+            }
+
             var initMs = 0L
             var current = recognizer
             if (current == null) {
-                val start = SystemClock.elapsedRealtime()
+                val startInit = SystemClock.elapsedRealtime()
                 val modelConfig = OfflineModelConfig(
                     nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
                     tokens = tokensFile.absolutePath,
@@ -618,8 +712,9 @@ class VoiceLoopActivity : Activity() {
                     )
                 )
                 recognizer = current
-                initMs = SystemClock.elapsedRealtime() - start
+                initMs = SystemClock.elapsedRealtime() - startInit
             }
+
             val duration = samples.size.toDouble() / SAMPLE_RATE
             val startNanos = SystemClock.elapsedRealtimeNanos()
             val stream = current.createStream()
@@ -634,9 +729,16 @@ class VoiceLoopActivity : Activity() {
             } finally {
                 stream.release()
             }
+
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             if (returnTranscriptOnly) {
+                finishProcessing(requestId)
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed && result.isNotBlank()) {
+                    if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
+                    if (result.isNotBlank()) {
                         setResult(RESULT_OK, Intent().putExtra(EXTRA_RECOGNIZED_TEXT, result))
                     } else {
                         setResult(RESULT_CANCELED)
@@ -645,10 +747,24 @@ class VoiceLoopActivity : Activity() {
                 }
                 return
             }
+
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             val commandOutcome = commandEngine.execute(result)
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             PerfMonitor.mark("intent_done")
             if (commandOutcome.handled) PerfMonitor.mark("action_done")
+
             runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                    finishProcessing(requestId)
+                    return@runOnUiThread
+                }
                 transcriptText.text = if (result.isBlank()) "(пустой результат)" else result
                 statusText.text = "Готово · Stage 6 · ${speechOutput.engineLabel}\n" +
                     "Длина фразы: ${"%.2f".format(Locale.US, duration)} с\n" +
@@ -662,24 +778,34 @@ class VoiceLoopActivity : Activity() {
                     interpretationText.text = commandOutcome.displayText
                     lastSpeechText = commandOutcome.speechText
                     speechOutput.speak(commandOutcome.speechText)
+                    finishProcessing(requestId)
                 } else {
                     interpretationText.text = "Локальная команда не найдена. Передаю запрос разговорному ИИ…"
-                    requestAiAnswer(result)
+                    requestAiAnswer(result, requestId)
                 }
             }
-        } catch (e: Exception) {
+        } catch (error: Exception) {
+            finishProcessing(requestId)
             runOnUiThread {
-                statusText.text = "Ошибка ASR: ${e.message ?: e.javaClass.simpleName}"
-                listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
-                refreshFiles()
+                if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
+                    statusText.text = "Ошибка ASR: ${error.message ?: error.javaClass.simpleName}"
+                    listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
+                    refreshFiles()
+                }
             }
         }
     }
 
-    private fun requestAiAnswer(userText: String) {
-        activeAiCall?.cancel()
-        activeAiCall = null
-        if (!::cancelAiButton.isInitialized) return
+    private fun requestAiAnswer(userText: String, requestId: Long) {
+        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+            finishProcessing(requestId)
+            return
+        }
+        cancelActiveAiCall()
+        if (!::cancelAiButton.isInitialized) {
+            finishProcessing(requestId)
+            return
+        }
 
         if (AiPrivacy.looksSensitive(userText)) {
             cancelAiButton.visibility = View.GONE
@@ -688,6 +814,7 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Запрос остановлен локальным фильтром приватности."
+            finishProcessing(requestId)
             return
         }
 
@@ -698,6 +825,7 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Передача текста в облако не разрешена."
+            finishProcessing(requestId)
             return
         }
 
@@ -715,6 +843,7 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Нет учётных данных ${provider.displayName}. Открой настройки ИИ."
+            finishProcessing(requestId)
             return
         }
 
@@ -726,10 +855,14 @@ class VoiceLoopActivity : Activity() {
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = quota.message
+            finishProcessing(requestId)
             return
         }
 
         val answer = StringBuilder()
+        var groundingSources: List<AiGroundingSource> = emptyList()
+        var groundingQueries: List<String> = emptyList()
+        val requestFinished = AtomicBoolean(false)
         val historySnapshot = aiHistory.takeLast(12).toList()
         cancelAiButton.visibility = View.VISIBLE
         interpretationText.text = "BAZ подключается к ${provider.displayName}…"
@@ -737,7 +870,7 @@ class VoiceLoopActivity : Activity() {
 
         PerfMonitor.setRoute("cloud")
         PerfMonitor.mark("ai_request")
-        activeAiCall = try {
+        val call = try {
             aiProviderClient.stream(
                 provider = provider,
                 model = selection.model,
@@ -747,20 +880,37 @@ class VoiceLoopActivity : Activity() {
                 listener = object : AiProviderStreamListener {
                     private var firstToken = true
                     override fun onDelta(text: String) {
+                        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
                         if (firstToken) { firstToken = false; PerfMonitor.mark("ai_first_token") }
                         answer.append(text)
                         val partial = answer.toString()
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
+                            if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
                                 interpretationText.text = partial
                             }
                         }
                     }
 
+                    override fun onGrounding(
+                        sources: List<AiGroundingSource>,
+                        searchQueries: List<String>,
+                        searchSuggestionsHtml: String?
+                    ) {
+                        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+                        groundingSources = sources
+                        groundingQueries = searchQueries
+                    }
+
                     override fun onComplete() {
+                        if (!requestFinished.compareAndSet(false, true)) return
+                        clearActiveAiCall(requestId)
+                        finishProcessing(requestId)
                         val fullAnswer = answer.toString().trim()
+                        val displayAnswer = AiGroundingFormatter.appendToAnswerPlainText(
+                            fullAnswer, groundingSources, groundingQueries
+                        )
                         runOnUiThread {
-                            activeAiCall = null
+                            if (requestId != requestGeneration.get()) return@runOnUiThread
                             cancelAiButton.visibility = View.GONE
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             if (fullAnswer.isBlank()) {
@@ -773,7 +923,7 @@ class VoiceLoopActivity : Activity() {
                             aiHistory += AiChatMessage("user", userText)
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
-                            interpretationText.text = fullAnswer
+                            interpretationText.text = displayAnswer
                             lastSpeechText = fullAnswer
                             speechOutput.speak(fullAnswer)
                             statusText.text = "Ответ получен через ${provider.displayName} · ${OpenRouterQuota.status(this@VoiceLoopActivity)}"
@@ -781,8 +931,11 @@ class VoiceLoopActivity : Activity() {
                     }
 
                     override fun onError(message: String) {
+                        if (!requestFinished.compareAndSet(false, true)) return
+                        clearActiveAiCall(requestId)
+                        finishProcessing(requestId)
                         runOnUiThread {
-                            activeAiCall = null
+                            if (requestId != requestGeneration.get()) return@runOnUiThread
                             cancelAiButton.visibility = View.GONE
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val fallback = "Сейчас не удалось получить ответ от облачного ИИ. Проверь интернет, API-ключ и лимит. Локальные команды продолжают работать."
@@ -795,38 +948,75 @@ class VoiceLoopActivity : Activity() {
                 }
             )
         } catch (error: Exception) {
+            if (requestFinished.compareAndSet(false, true)) finishProcessing(requestId)
             cancelAiButton.visibility = View.GONE
             val message = error.message ?: "Не удалось запустить запрос к ${provider.displayName}."
             interpretationText.text = message
             lastSpeechText = message
             speechOutput.speak(message)
             statusText.text = "Ошибка запроса ${provider.displayName}."
-            null
+            return
         }
+        if (!requestFinished.get()) assignActiveAiCall(requestId, call)
     }
 
     private fun cancelAiRequest() {
-        activeAiCall?.cancel()
-        activeAiCall = null
+        val owner = processingOwner.get()
+        requestGeneration.incrementAndGet()
+        cancelActiveAiCall()
+        if (owner != 0L) finishProcessing(owner)
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+        speechOutput.stop()
         statusText.text = "Запрос к ИИ отменён."
         interpretationText.text = "Запрос отменён."
+        refreshFiles()
     }
     override fun onPause() {
-        // A button-activated listening session must not continue after the screen is left.
-        if (isListening) stopListeningByUser()
+        // Stop capture/cloud work on backgrounding, but do not release an in-flight
+        // native ASR slot until the decoder has actually returned.
+        val owner = processingOwner.get()
+        val cloudWasActive = synchronized(aiCallLock) { activeAiCall != null }
+        if (isListening || owner != 0L) {
+            requestGeneration.incrementAndGet()
+            isListening = false
+            try { audioRecord?.stop() } catch (_: Exception) { }
+            if (cloudWasActive && owner != 0L) {
+                cancelActiveAiCall()
+                finishProcessing(owner)
+            } else if (owner == 0L) {
+                cancelActiveAiCall()
+            }
+            speechOutput.stop()
+            if (!isFinishing && !isDestroyed) {
+                statusText.text = "Обработка остановлена: экран помощника скрыт."
+                if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+                if (::listenButton.isInitialized) {
+                    listenButton.text = "НАЧАТЬ ГОВОРИТЬ"
+                    listenButton.isEnabled = true
+                }
+                if (::vadButton.isInitialized) vadButton.isEnabled = true
+                assistantOrb?.setState(BazOrbState.IDLE)
+                refreshFiles()
+            }
+        }
+        speechOutput.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
+        val owner = processingOwner.get()
+        val cloudWasActive = synchronized(aiCallLock) { activeAiCall != null }
+        requestGeneration.incrementAndGet()
         isListening = false
+        cancelActiveAiCall()
+        if (cloudWasActive && owner != 0L) finishProcessing(owner)
         try { audioRecord?.stop() } catch (_: Exception) { }
         val runningCapture = captureThread
         Thread({
             try { runningCapture?.join() } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             releaseRecognizer()
         }, "BAZ-Stage4-Cleanup").apply { isDaemon = true; start() }
-        activeAiCall?.cancel()
+        commandEngine.shutdown()
         speechOutput.onSpeakingChanged = null
         speechOutput.onUtteranceRequested = null
         speechOutput.onUtteranceStarted = null

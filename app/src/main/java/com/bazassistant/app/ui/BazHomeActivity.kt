@@ -64,6 +64,21 @@ private val BazMuted = Color(0xFF8E8E93)
 private val BazCardShape = RoundedCornerShape(20.dp)
 
 class BazHomeActivity : ComponentActivity() {
+    // Keep an Activity-owned reference so ON_STOP can revoke microphone/cloud work
+    // even while the Compose content remains in memory in the background.
+    private var activeAssistantController: AssistantController? = null
+
+    override fun onStop() {
+        activeAssistantController?.pauseForBackground()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        activeAssistantController?.close()
+        activeAssistantController = null
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -101,10 +116,15 @@ class BazHomeActivity : ComponentActivity() {
                         speaking = false
                     }
                     override fun onSpeakingChanged(value: Boolean) { speaking = value }
-                })
+                }).also { activeAssistantController = it }
             }
             LaunchedEffect(controller) { status = controller.modelStatus() }
-            DisposableEffect(controller) { onDispose { controller.close() } }
+            DisposableEffect(controller) {
+                onDispose {
+                    if (activeAssistantController === controller) activeAssistantController = null
+                    controller.close()
+                }
+            }
 
             val pipelineState by controller.uiState.collectAsState()
             LaunchedEffect(pipelineState) {
