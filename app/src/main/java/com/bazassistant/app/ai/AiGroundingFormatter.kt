@@ -20,6 +20,85 @@ data class AiGroundingMetadata(
 
 /** Formats verified Google Search metadata as visible, tappable links in the chat transcript. */
 object AiGroundingFormatter {
+    /**
+     * Google Search suggestions are HTML supplied by a remote service. Keep only a tiny
+     * formatting allow-list and Google Search links; never load remote subresources or scripts.
+     */
+    fun sanitizeSearchSuggestionsHtml(html: String): String? {
+        if (html.isBlank() || html.length > MAX_SUGGESTIONS_LENGTH) return null
+
+        val withoutComments = html
+            .replace(Regex("(?is)<!--.*?-->"), "")
+            .replace(
+                Regex("(?is)<(script|style|iframe|object|embed|svg|math|form|textarea|select|button|video|audio|canvas|template|noscript)\\b[^>]*>.*?(?:</\\\\1\\s*>|$)"),
+                ""
+            )
+
+        val tagPattern = Regex("(?is)<(/?)([a-z][a-z0-9]*)\\b([^>]*)>")
+        val hrefPattern = Regex("""(?is)\\bhref\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""")
+        val allowedTags = setOf("b", "strong", "i", "em", "br", "p", "div", "span", "ul", "ol", "li")
+        val output = StringBuilder()
+        var cursor = 0
+        var safeAnchorOpen = false
+
+        for (match in tagPattern.findAll(withoutComments)) {
+            if (output.length >= MAX_SANITIZED_SUGGESTIONS_LENGTH) break
+            output.append(withoutComments.substring(cursor, match.range.first))
+            cursor = match.range.last + 1
+
+            val closing = match.groupValues[1] == "/"
+            val name = match.groupValues[2].lowercase()
+            val attributes = match.groupValues[3]
+
+            when {
+                name == "a" && closing -> {
+                    if (safeAnchorOpen) {
+                        output.append("</a>")
+                        safeAnchorOpen = false
+                    }
+                }
+                name == "a" -> {
+                    val hrefMatch = hrefPattern.find(attributes)
+                    val href = hrefMatch?.let {
+                        it.groupValues.drop(1).firstOrNull(String::isNotEmpty)
+                    }?.replace("&amp;", "&")
+                    val safeUrl = href?.let(::safeGoogleSearchUrl)
+                    if (safeUrl != null && !safeAnchorOpen) {
+                        output.append("<a href=\\"")
+                            .append(safeUrl.replace("&", "&amp;").replace("\\"", "&quot;"))
+                            .append("\\">")
+                        safeAnchorOpen = true
+                    }
+                }
+                name in allowedTags && name != "br" -> {
+                    output.append(if (closing) "</$name>" else "<$name>")
+                }
+                name == "br" && !closing -> output.append("<br>")
+            }
+        }
+
+        if (cursor < withoutComments.length && output.length < MAX_SANITIZED_SUGGESTIONS_LENGTH) {
+            output.append(withoutComments.substring(cursor))
+        }
+        if (safeAnchorOpen) output.append("</a>")
+        return output.toString().take(MAX_SANITIZED_SUGGESTIONS_LENGTH)
+            .takeIf { it.isNotBlank() }
+    }
+
+    private fun safeGoogleSearchUrl(value: String): String? = try {
+        val uri = URI(value.trim())
+        val host = uri.host?.lowercase()
+        if (uri.scheme.equals("https", ignoreCase = true) &&
+            (host == "google.com" || host == "www.google.com") &&
+            uri.path == "/search"
+        ) value.trim() else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private const val MAX_SUGGESTIONS_LENGTH = 8_000
+    private const val MAX_SANITIZED_SUGGESTIONS_LENGTH = 12_000
+
     fun appendToAnswer(
         answer: String,
         sources: List<AiGroundingSource>,
