@@ -899,20 +899,38 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun cancelAiRequest() {
-        activeAiCall?.cancel()
-        activeAiCall = null
+        requestGeneration.incrementAndGet()
+        cancelActiveAiCall()
+        isProcessing = false
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+        speechOutput.stop()
         statusText.text = "Запрос к ИИ отменён."
         interpretationText.text = "Запрос отменён."
+        refreshFiles()
     }
     override fun onPause() {
-        // A button-activated listening session must not continue after the screen is left.
-        if (isListening) stopListeningByUser()
+        // Do not keep microphone capture or a cloud request running after leaving this screen.
+        if (isListening || isProcessing) {
+            requestGeneration.incrementAndGet()
+            isListening = false
+            isProcessing = false
+            cancelActiveAiCall()
+            try { audioRecord?.stop() } catch (_: Exception) { }
+            speechOutput.stop()
+            if (!isFinishing && !isDestroyed) {
+                statusText.text = "Обработка остановлена: экран помощника скрыт."
+                if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
+                refreshFiles()
+            }
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
+        requestGeneration.incrementAndGet()
         isListening = false
+        isProcessing = false
+        cancelActiveAiCall()
         try { audioRecord?.stop() } catch (_: Exception) { }
         val runningCapture = captureThread
         Thread({
