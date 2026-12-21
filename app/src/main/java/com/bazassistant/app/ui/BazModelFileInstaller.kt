@@ -9,6 +9,7 @@ import java.io.InputStream
  * The temporary and backup files live beside the target so renames stay on one filesystem.
  */
 object BazModelFileInstaller {
+    @Synchronized
     fun install(
         input: InputStream,
         target: File,
