@@ -681,6 +681,7 @@ class AssistantController(
     override fun close() {
         if (closed) return
         closed = true
+        commandEngine.shutdown()
         listening = false
         try {
             val current = audioRecord
