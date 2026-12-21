@@ -18,6 +18,7 @@ class CustomVoiceCommandStore(context: Context) {
 
     @Synchronized
     fun save(phraseRaw: String, stepsRaw: List<String>): Boolean {
+        if (phraseRaw.length > MAX_PHRASE_LENGTH * 4 || stepsRaw.size > MAX_STEPS) return false
         val phrase = normalize(phraseRaw)
         val steps = stepsRaw.map { it.trim() }.filter { it.isNotBlank() }
         if (phrase.length !in 3..MAX_PHRASE_LENGTH ||
@@ -57,7 +58,9 @@ class CustomVoiceCommandStore(context: Context) {
     }
 
     private fun readAll(): List<CustomVoiceCommand> = runCatching {
-        val array = JSONArray(prefs.getString(KEY_COMMANDS, "[]") ?: "[]")
+        val raw = prefs.getString(KEY_COMMANDS, "[]") ?: "[]"
+        if (raw.length > MAX_STORAGE_CHARS) return@runCatching emptyList()
+        val array = JSONArray(raw)
         (0 until array.length()).mapNotNull { i ->
             val item = array.optJSONObject(i) ?: return@mapNotNull null
             val phrase = item.optString("phrase").trim()
@@ -97,5 +100,6 @@ class CustomVoiceCommandStore(context: Context) {
         private const val MAX_STEPS = 6
         private const val MAX_STEP_LENGTH = 180
         private const val MAX_PHRASE_LENGTH = 72
+        private const val MAX_STORAGE_CHARS = 64_000
     }
 }
