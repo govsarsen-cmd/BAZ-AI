@@ -123,7 +123,10 @@ class AiProviderClient(context: Context? = null) {
             .put("model", model)
             .put("stream", true)
             .put("temperature", 0.65)
-            .put("max_tokens", maxTokens.coerceIn(128, 4096))
+            .put(
+                if (provider == AiProvider.GROQ) "max_completion_tokens" else "max_tokens",
+                maxTokens.coerceIn(128, 4096)
+            )
             .put("messages", messages)
 
         val endpoint = when (provider) {
