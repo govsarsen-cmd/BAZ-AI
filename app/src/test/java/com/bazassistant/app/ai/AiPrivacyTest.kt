@@ -29,6 +29,8 @@ class AiPrivacyTest {
         assertTrue(AiPrivacy.looksSensitive("у меня медицинский диагноз"))
         assertTrue(AiPrivacy.looksSensitive("мои симптомы усилились"))
         assertTrue(AiPrivacy.looksSensitive("банковский счёт"))
+        assertTrue(AiPrivacy.looksSensitive("напиши мне на test.user@example.com"))
+        assertTrue(AiPrivacy.looksSensitive("телефон: +40 721 234 567"))
     }
 
     @Test
