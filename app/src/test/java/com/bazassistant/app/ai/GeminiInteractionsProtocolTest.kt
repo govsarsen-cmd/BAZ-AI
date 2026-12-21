@@ -13,7 +13,7 @@ class GeminiInteractionsProtocolTest {
         assertEquals("https", url.scheme)
         assertEquals("generativelanguage.googleapis.com", url.host)
         assertEquals("/v1beta/interactions", url.encodedPath)
-        assertEquals("sse", url.queryParameter("alt"))
+        assertNull(url.queryParameter("alt"))
         assertNull(url.queryParameter("key"))
         assertTrue(url.toString().startsWith("https://"))
     }
