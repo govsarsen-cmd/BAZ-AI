@@ -8,7 +8,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * the WebSocket upgrade in newWebSocket(); the API key is the "key" query parameter.
  */
 internal object GeminiLiveProtocol {
-    const val MODEL = "models/gemini-3.8-live"
+    const val MODEL = "models/gemini-live-1"
     const val INPUT_RATE = 16_000
     const val OUTPUT_RATE = 24_000
     const val INPUT_CHUNK_SAMPLES = 320
