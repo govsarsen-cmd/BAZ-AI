@@ -268,6 +268,11 @@ class AiSettingsActivity : Activity() {
     }
 
     private fun testConnection() {
+        if (!AiPrivacy.isCloudTextAllowed(this)) {
+            status.text = "Проверка отправит тестовый текст выбранному облачному провайдеру. Сначала явно разреши отправку текста в настройках приватности."
+            return
+        }
+
         val targetProvider = selectedProvider
         val credentials = credentialStore.read(targetProvider)
         if (credentials == null) {
