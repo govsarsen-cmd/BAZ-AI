@@ -35,31 +35,41 @@ class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
     private val executor = Executors.newCachedThreadPool()
 
-    // Read DNS preference when the first request is made.
-    private val httpDelegate = lazy {
-        val builder = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .callTimeout(90, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
+    private fun baseHttpBuilder() = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
 
-        if (appContext != null && AiProviderSettings.isBezmezhauDnsEnabled(appContext)) {
-            val bootstrapClient = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(20, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
-                .build()
-            val doh = DnsOverHttps.Builder()
-                .client(bootstrapClient)
-                .url("https://dns.bezmezhau.com/dns-query".toHttpUrl())
-                .build()
-            builder.dns(doh)
-        }
-        builder.build()
+    private val systemHttpDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        baseHttpBuilder().build()
     }
-    private val http: OkHttpClient by httpDelegate
+
+    private val dnsBootstrapDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private val dohHttpDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val doh = DnsOverHttps.Builder()
+            .client(dnsBootstrapDelegate.value)
+            .url("https://dns.bezmezhau.com/dns-query".toHttpUrl())
+            .build()
+        baseHttpBuilder().dns(doh).build()
+    }
+
+    /** Resolve the user's DNS preference for every new request, not just the first one. */
+    private fun currentHttpClient(): OkHttpClient =
+        if (appContext != null && AiProviderSettings.isBezmezhauDnsEnabled(appContext)) {
+            dohHttpDelegate.value
+        } else {
+            systemHttpDelegate.value
+        }
 
     fun stream(
         provider: AiProvider,
@@ -134,7 +144,7 @@ class AiProviderClient(context: Context? = null) {
                 .header("X-Title", "BAZ AI")
         }
 
-        val call = http.newCall(requestBuilder.build())
+        val call = currentHttpClient().newCall(requestBuilder.build())
         executor.execute {
             try {
                 call.execute().use { response ->
@@ -309,7 +319,8 @@ class AiProviderClient(context: Context? = null) {
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        val call = http.newCall(request)
+        val requestClient = currentHttpClient()
+        val call = requestClient.newCall(request)
         executor.execute {
             var interactionId: String? = null
             // Keep grounding accumulators outside Response.use: metadata is consumed
@@ -516,7 +527,7 @@ class AiProviderClient(context: Context? = null) {
                 // Streaming completion contains status and usage, not assembled steps.
                 // Fetch the stored Interaction for URL citations and Search Suggestions.
                 val storedMetadata = interactionId?.let {
-                    fetchGeminiGroundingMetadata(it, credentials.apiKey)
+                    fetchGeminiGroundingMetadata(it, credentials.apiKey, requestClient)
                 }
                 storedMetadata?.sources?.forEach { sourceItem -> sources[sourceItem.url] = sourceItem }
                 storedMetadata?.searchQueries?.forEach(searchQueries::add)
@@ -546,7 +557,7 @@ class AiProviderClient(context: Context? = null) {
                 }
             } finally {
                 // Cleanup is best-effort and must never hide the model's actual result.
-                interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey) }
+                interactionId?.let { deleteGeminiInteraction(it, credentials.apiKey, requestClient) }
             }
         }
         return call
@@ -555,7 +566,8 @@ class AiProviderClient(context: Context? = null) {
 
     private fun fetchGeminiGroundingMetadata(
         interactionId: String,
-        apiKey: String
+        apiKey: String,
+        requestClient: OkHttpClient
     ): AiGroundingMetadata? {
         return try {
             val url = "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -566,7 +578,7 @@ class AiProviderClient(context: Context? = null) {
                 .header("x-goog-api-key", apiKey)
                 .get()
                 .build()
-            val metadataCall = http.newCall(request)
+            val metadataCall = requestClient.newCall(request)
             metadataCall.timeout().timeout(12, TimeUnit.SECONDS)
             metadataCall.execute().use { response ->
                 if (!response.isSuccessful) return null
@@ -579,7 +591,7 @@ class AiProviderClient(context: Context? = null) {
         }
     }
 
-    private fun deleteGeminiInteraction(interactionId: String, apiKey: String) {
+    private fun deleteGeminiInteraction(interactionId: String, apiKey: String, requestClient: OkHttpClient) {
         try {
             val url = "https://generativelanguage.googleapis.com/v1beta/interactions"
                 .toHttpUrl().newBuilder().addPathSegment(interactionId).build()
@@ -589,7 +601,7 @@ class AiProviderClient(context: Context? = null) {
                 .header("x-goog-api-key", apiKey)
                 .delete()
                 .build()
-            val deleteCall = http.newCall(request)
+            val deleteCall = requestClient.newCall(request)
             deleteCall.timeout().timeout(8, TimeUnit.SECONDS)
             deleteCall.execute().use { /* best-effort cleanup */ }
         } catch (_: Exception) {
@@ -599,11 +611,17 @@ class AiProviderClient(context: Context? = null) {
 
 
     fun shutdown() {
-        executor.shutdownNow()
-        if (httpDelegate.isInitialized()) {
-            http.dispatcher.cancelAll()
-            http.connectionPool.evictAll()
-        }
+        closeHttpDelegate(systemHttpDelegate)
+        closeHttpDelegate(dohHttpDelegate)
+        closeHttpDelegate(dnsBootstrapDelegate)
+    }
+
+    private fun closeHttpDelegate(delegate: Lazy<OkHttpClient>) {
+        if (!delegate.isInitialized()) return
+        val client = delegate.value
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
+        client.dispatcher.executorService.shutdown()
     }
 
     private fun extractContent(value: Any?): String {
