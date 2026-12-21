@@ -46,6 +46,7 @@ class GeminiLiveActivity : ComponentActivity() {
         val builder = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
 
         if (AiProviderSettings.isBezmezhauDnsEnabled(this)) {
