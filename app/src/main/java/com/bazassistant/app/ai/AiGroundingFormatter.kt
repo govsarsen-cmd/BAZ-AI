@@ -27,23 +27,29 @@ object AiGroundingFormatter {
     fun sanitizeSearchSuggestionsHtml(html: String): String? {
         if (html.isBlank() || html.length > MAX_SUGGESTIONS_LENGTH) return null
 
-        val withoutComments = html
-            .replace(Regex("(?is)<!--.*?-->"), "")
-            .replace(
-                Regex("(?is)<(script|style|iframe|object|embed|svg|math|form|textarea|select|button|video|audio|canvas|template|noscript)\\b[^>]*>.*?(?:</\\\\1\\s*>|$)"),
+        var source = html.replace(Regex("(?is)<!--.*?-->"), "")
+        // Remove both paired and malformed/unclosed active-content elements.
+        listOf(
+            "script", "style", "iframe", "object", "embed", "svg", "math",
+            "form", "textarea", "select", "button", "video", "audio",
+            "canvas", "template", "noscript"
+        ).forEach { tag ->
+            source = source.replace(
+                Regex("(?is)<$tag\\\\b[^>]*>.*?(?:</$tag\\\\s*>|$)"),
                 ""
             )
+        }
 
-        val tagPattern = Regex("(?is)<(/?)([a-z][a-z0-9]*)\\b([^>]*)>")
-        val hrefPattern = Regex("""(?is)\\bhref\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""")
+        val tagPattern = Regex("(?is)<(/?)([a-z][a-z0-9]*)\\\\b([^>]*)>")
+        val hrefPattern = Regex("(?is)\\\\bhref\\\\s*=\\\\s*(?:\\\"([^\\\"]*)\\\"|'([^']*)'|([^\\\\s>]+))")
         val allowedTags = setOf("b", "strong", "i", "em", "br", "p", "div", "span", "ul", "ol", "li")
         val output = StringBuilder()
         var cursor = 0
         var safeAnchorOpen = false
 
-        for (match in tagPattern.findAll(withoutComments)) {
+        for (match in tagPattern.findAll(source)) {
             if (output.length >= MAX_SANITIZED_SUGGESTIONS_LENGTH) break
-            output.append(withoutComments.substring(cursor, match.range.first))
+            output.append(source.substring(cursor, match.range.first))
             cursor = match.range.last + 1
 
             val closing = match.groupValues[1] == "/"
@@ -64,9 +70,9 @@ object AiGroundingFormatter {
                     }?.replace("&amp;", "&")
                     val safeUrl = href?.let(::safeGoogleSearchUrl)
                     if (safeUrl != null && !safeAnchorOpen) {
-                        output.append("<a href=\\"")
-                            .append(safeUrl.replace("&", "&amp;").replace("\\"", "&quot;"))
-                            .append("\\">")
+                        output.append("<a href=\"")
+                            .append(safeUrl.replace("&", "&amp;").replace("\"", "&quot;"))
+                            .append("\">")
                         safeAnchorOpen = true
                     }
                 }
@@ -77,8 +83,8 @@ object AiGroundingFormatter {
             }
         }
 
-        if (cursor < withoutComments.length && output.length < MAX_SANITIZED_SUGGESTIONS_LENGTH) {
-            output.append(withoutComments.substring(cursor))
+        if (cursor < source.length && output.length < MAX_SANITIZED_SUGGESTIONS_LENGTH) {
+            output.append(source.substring(cursor))
         }
         if (safeAnchorOpen) output.append("</a>")
         return output.toString().take(MAX_SANITIZED_SUGGESTIONS_LENGTH)
