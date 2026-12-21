@@ -4,8 +4,8 @@ import android.content.Context
 
 /** Explicit, revocable consent for sending recognized text (never microphone audio) to a cloud model. */
 object AiPrivacy {
-    private const val PREFS = "baz_openrouter_privacy"
-    private const val KEY_ALLOW_CLOUD_TEXT = "allow_cloud_text"
+    internal const val PREFS = "baz_openrouter_privacy"
+    internal const val KEY_ALLOW_CLOUD_TEXT = "allow_cloud_text"
 
     private val secretPatterns = listOf(
         Regex("(?i)sk-or-v1-[A-Za-z0-9_-]{10,}"),
