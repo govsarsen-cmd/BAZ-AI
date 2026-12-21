@@ -590,7 +590,7 @@ class MainActivity : Activity() {
                 activeCall = null
                 val id = activeStreamConversationId
                 activeStreamConversationId = null
-                streamingAnswer.clear()
+                streamingAnswer.setLength(0)
                 if (id != null) {
                     val current = findConversation(id)
                     current?.messages?.add(BazChatMessage("assistant", "Запрос отменён."))
@@ -806,7 +806,7 @@ class MainActivity : Activity() {
         }
 
         activeStreamConversationId = conversation.id
-        streamingAnswer.clear()
+        streamingAnswer.setLength(0)
         showConversation(conversation)
         val history = conversation.messages.dropLast(1).takeLast(12)
             .filter { (it.role == "user" || it.role == "assistant") && !AiPrivacy.looksSensitive(it.content) }
@@ -851,7 +851,7 @@ class MainActivity : Activity() {
                             activeCall = null
                             activeStreamConversationId = null
                             streamingBubble = null
-                            streamingAnswer.clear()
+                            streamingAnswer.setLength(0)
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val current = findConversation(conversation.id) ?: return@runOnUiThread
                             current.messages.add(
@@ -873,7 +873,7 @@ class MainActivity : Activity() {
                             activeCall = null
                             activeStreamConversationId = null
                             streamingBubble = null
-                            streamingAnswer.clear()
+                            streamingAnswer.setLength(0)
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             val current = findConversation(conversation.id) ?: return@runOnUiThread
                             current.messages.add(BazChatMessage("assistant", message))
