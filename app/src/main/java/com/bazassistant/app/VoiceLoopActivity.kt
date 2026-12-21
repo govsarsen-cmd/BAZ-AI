@@ -445,6 +445,10 @@ class VoiceLoopActivity : Activity() {
             statusText.text = "Предыдущая запись ещё завершается. Подожди немного."
             return
         }
+        if (MicTestService.isRunning(this)) {
+            statusText.text = "Сначала останови диагностический тест микрофона в режиме разработчика."
+            return
+        }
         activeAiCall?.cancel()
         activeAiCall = null
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
