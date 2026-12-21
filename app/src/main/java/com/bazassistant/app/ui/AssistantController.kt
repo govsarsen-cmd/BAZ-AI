@@ -258,6 +258,12 @@ class AssistantController(
         requestGeneration += 1
         activeAiCall?.cancel()
         activeAiCall = null
+        // AudioRecord.read uses READ_BLOCKING; changing the flag alone does not wake
+        // the capture thread. Stop the recorder so cancellation really releases it.
+        try {
+            val current = audioRecord
+            if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) current.stop()
+        } catch (_: Exception) { }
         clearSpeechSequence()
         speechOutput.stop()
         listening = false
