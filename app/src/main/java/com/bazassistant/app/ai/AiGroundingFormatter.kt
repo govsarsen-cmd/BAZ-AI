@@ -27,7 +27,7 @@ object AiGroundingFormatter {
     fun sanitizeSearchSuggestionsHtml(html: String): String? {
         if (html.isBlank() || html.length > MAX_SUGGESTIONS_LENGTH) return null
 
-        var source = html.replace(Regex("(?is)<!--.*?-->"), "")
+        var source = html.replace(Regex("""(?is)<!--.*?-->"""), "")
         // Remove both paired and malformed/unclosed active-content elements.
         listOf(
             "script", "style", "iframe", "object", "embed", "svg", "math",
@@ -35,13 +35,13 @@ object AiGroundingFormatter {
             "canvas", "template", "noscript"
         ).forEach { tag ->
             source = source.replace(
-                Regex("(?is)<$tag\\\\b[^>]*>.*?(?:</$tag\\\\s*>|$)"),
+                Regex("""(?is)<$tag\b[^>]*>.*?(?:</$tag\s*>|$)"""),
                 ""
             )
         }
 
-        val tagPattern = Regex("(?is)<(/?)([a-z][a-z0-9]*)\\\\b([^>]*)>")
-        val hrefPattern = Regex("(?is)\\\\bhref\\\\s*=\\\\s*(?:\\\"([^\\\"]*)\\\"|'([^']*)'|([^\\\\s>]+))")
+        val tagPattern = Regex("""(?is)<(/?)([a-z][a-z0-9]*)\b([^>]*)>""")
+        val hrefPattern = Regex("""(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
         val allowedTags = setOf("b", "strong", "i", "em", "br", "p", "div", "span", "ul", "ol", "li")
         val output = StringBuilder()
         var cursor = 0
