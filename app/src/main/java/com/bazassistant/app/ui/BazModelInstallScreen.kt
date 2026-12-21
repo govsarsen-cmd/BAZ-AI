@@ -15,6 +15,30 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
+internal object BazModelInstallValidation {
+    const val MODEL_NAME = "model.int8.onnx"
+    const val MODEL_MIN_BYTES = 100_000_000L
+    const val MODEL_MAX_BYTES = 2_000_000_000L
+
+    const val TOKENS_NAME = "tokens.txt"
+    const val TOKENS_MIN_BYTES = 100L
+    const val TOKENS_MAX_BYTES = 20_000_000L
+
+    const val VAD_NAME = "silero_vad.int8.onnx"
+    const val VAD_MIN_BYTES = 50_000L
+    const val VAD_MAX_BYTES = 5_000_000L
+
+    fun isValidSize(size: Long, minBytes: Long, maxBytes: Long): Boolean =
+        size in minBytes..maxBytes
+
+    fun isReady(file: File, minBytes: Long, maxBytes: Long): Boolean =
+        file.isFile && isValidSize(file.length(), minBytes, maxBytes)
+
+    fun isModelReady(file: File): Boolean = isReady(file, MODEL_MIN_BYTES, MODEL_MAX_BYTES)
+    fun isTokensReady(file: File): Boolean = isReady(file, TOKENS_MIN_BYTES, TOKENS_MAX_BYTES)
+    fun isVadReady(file: File): Boolean = isReady(file, VAD_MIN_BYTES, VAD_MAX_BYTES)
+}
+
 @Composable
 fun BazModelInstallScreen(
     onBack: () -> Unit,
@@ -22,9 +46,9 @@ fun BazModelInstallScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var modelReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/model.int8.onnx").let { it.isFile && it.length() > 100_000_000L }) }
-    var tokensReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/tokens.txt").let { it.isFile && it.length() >= 100L }) }
-    var vadReady by remember { mutableStateOf(File(context.filesDir, "models/gigaam-v4/silero_vad.int8.onnx").let { it.isFile && it.length() in 50_000L..5_000_000L }) }
+    var modelReady by remember { mutableStateOf(BazModelInstallValidation.isModelReady(File(context.filesDir, "models/gigaam-v4/${BazModelInstallValidation.MODEL_NAME}"))) }
+    var tokensReady by remember { mutableStateOf(BazModelInstallValidation.isTokensReady(File(context.filesDir, "models/gigaam-v4/${BazModelInstallValidation.TOKENS_NAME}"))) }
+    var vadReady by remember { mutableStateOf(BazModelInstallValidation.isVadReady(File(context.filesDir, "models/gigaam-v4/${BazModelInstallValidation.VAD_NAME}"))) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Выбери три файла модели. Они будут скопированы во внутреннюю память приложения.") }
 
@@ -103,23 +127,38 @@ fun BazModelInstallScreen(
     }
 
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "model.int8.onnx", 100_000_000L, 2_000_000_000L) { _, message ->
-            val file = File(context.filesDir, "models/gigaam-v4/model.int8.onnx")
-            modelReady = file.isFile && file.length() in 100_000_001L..2_000_000_000L
+        if (uri != null) copyToTarget(
+            uri,
+            BazModelInstallValidation.MODEL_NAME,
+            BazModelInstallValidation.MODEL_MIN_BYTES,
+            BazModelInstallValidation.MODEL_MAX_BYTES
+        ) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/${BazModelInstallValidation.MODEL_NAME}")
+            modelReady = BazModelInstallValidation.isModelReady(file)
             status = message
         }
     }
     val tokensPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "tokens.txt", 100L, 20_000_000L) { _, message ->
-            val file = File(context.filesDir, "models/gigaam-v4/tokens.txt")
-            tokensReady = file.isFile && file.length() in 100L..20_000_000L
+        if (uri != null) copyToTarget(
+            uri,
+            BazModelInstallValidation.TOKENS_NAME,
+            BazModelInstallValidation.TOKENS_MIN_BYTES,
+            BazModelInstallValidation.TOKENS_MAX_BYTES
+        ) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/${BazModelInstallValidation.TOKENS_NAME}")
+            tokensReady = BazModelInstallValidation.isTokensReady(file)
             status = message
         }
     }
     val vadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) copyToTarget(uri, "silero_vad.int8.onnx", 50_000L, 5_000_000L) { _, message ->
-            val file = File(context.filesDir, "models/gigaam-v4/silero_vad.int8.onnx")
-            vadReady = file.isFile && file.length() in 50_000L..5_000_000L
+        if (uri != null) copyToTarget(
+            uri,
+            BazModelInstallValidation.VAD_NAME,
+            BazModelInstallValidation.VAD_MIN_BYTES,
+            BazModelInstallValidation.VAD_MAX_BYTES
+        ) { _, message ->
+            val file = File(context.filesDir, "models/gigaam-v4/${BazModelInstallValidation.VAD_NAME}")
+            vadReady = BazModelInstallValidation.isVadReady(file)
             status = message
         }
     }
