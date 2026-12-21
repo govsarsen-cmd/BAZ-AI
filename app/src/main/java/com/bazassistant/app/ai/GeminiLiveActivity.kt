@@ -93,6 +93,7 @@ class GeminiLiveActivity : ComponentActivity() {
     private val sessionGeneration = AtomicLong(0L)
     private val playbackEpoch = AtomicLong(0L)
     private val recorderRef = AtomicReference<AudioRecord?>()
+    private val microphoneLock = Any()
     private val playerLock = Any()
 
     @Volatile private var socket: WebSocket? = null
@@ -418,11 +419,13 @@ class GeminiLiveActivity : ComponentActivity() {
                     throw IllegalStateException("Микрофон не инициализировался")
                 }
 
-                recorderRef.set(local)
-                if (!isCurrentSession(sessionId, webSocket) || !setupComplete || !running.get()) {
-                    return@execute
+                synchronized(microphoneLock) {
+                    if (!isCurrentSession(sessionId, webSocket) || !setupComplete || !running.get()) {
+                        return@execute
+                    }
+                    recorderRef.set(local)
+                    local.startRecording()
                 }
-                local.startRecording()
                 val buffer = ShortArray(GeminiLiveProtocol.INPUT_CHUNK_SAMPLES)
 
                 while (
@@ -568,16 +571,17 @@ class GeminiLiveActivity : ComponentActivity() {
         // Invalidate callbacks before releasing resources; late events from the old socket
         // must never tear down a newly opened session or overwrite its status.
         sessionGeneration.incrementAndGet()
-        running.set(false)
-        setupComplete = false
+        synchronized(microphoneLock) {
+            running.set(false)
+            setupComplete = false
+            recorderRef.get()?.let { local ->
+                try {
+                    if (local.recordingState == AudioRecord.RECORDSTATE_RECORDING) local.stop()
+                } catch (_: Exception) { }
+            }
+        }
         playbackEpoch.incrementAndGet()
         playbackExecutor.queue.clear()
-
-        recorderRef.get()?.let { local ->
-            try {
-                if (local.recordingState == AudioRecord.RECORDSTATE_RECORDING) local.stop()
-            } catch (_: Exception) { }
-        }
 
         synchronized(playerLock) {
             try {
