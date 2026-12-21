@@ -37,4 +37,16 @@ object AiPrivacy {
     }
 
     fun looksSensitive(text: String): Boolean = secretPatterns.any { it.containsMatchIn(text) }
+
+    /**
+     * Old chat turns are checked again before every cloud request. A harmless new
+     * question must not cause a previously blocked secret from local history to be
+     * uploaded as conversation context.
+     */
+    fun safeHistory(history: List<AiChatMessage>): List<AiChatMessage> =
+        history.asSequence()
+            .filter { it.role == "user" || it.role == "assistant" }
+            .filterNot { looksSensitive(it.content) }
+            .takeLast(12)
+            .toList()
 }
