@@ -183,6 +183,7 @@ class BazHomeActivity : ComponentActivity() {
                     onCloudAllowed = {
                         cloudAllowed = it
                         AiPrivacy.setCloudTextAllowed(this, it)
+                        if (!it) controller.cancelCloudRequest()
                     },
                     status = status,
                     transcript = transcript,
