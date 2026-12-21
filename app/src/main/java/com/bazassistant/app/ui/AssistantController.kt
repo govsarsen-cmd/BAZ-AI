@@ -258,6 +258,7 @@ class AssistantController(
         requestGeneration += 1
         activeAiCall?.cancel()
         activeAiCall = null
+        listening = false
         // AudioRecord.read uses READ_BLOCKING; changing the flag alone does not wake
         // the capture thread. Stop the recorder so cancellation really releases it.
         try {
@@ -266,7 +267,6 @@ class AssistantController(
         } catch (_: Exception) { }
         clearSpeechSequence()
         speechOutput.stop()
-        listening = false
         transition(AssistantUiEvent.Reset)
         emitState("Запрос отменён.")
     }
