@@ -73,6 +73,8 @@ class VoiceLoopActivity : Activity() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val requestGeneration = AtomicLong(0L)
+    // Keep the native recognizer single-owner even after a request is invalidated.
+    private val processingOwner = AtomicLong(0L)
     private val aiCallLock = Any()
     @Volatile private var isProcessing = false
     @Volatile private var activeAiCall: Call? = null
@@ -116,7 +118,10 @@ class VoiceLoopActivity : Activity() {
                 false
             }
         }
-        if (stale) call.cancel()
+        if (stale) {
+            call.cancel()
+            finishProcessing(requestId)
+        }
     }
 
     private fun clearActiveAiCall(requestId: Long) {
@@ -125,8 +130,15 @@ class VoiceLoopActivity : Activity() {
         }
     }
 
+    private fun beginProcessing(requestId: Long): Boolean {
+        if (!processingOwner.compareAndSet(0L, requestId)) return false
+        isProcessing = true
+        return true
+    }
+
     private fun finishProcessing(requestId: Long) {
-        if (requestId == requestGeneration.get()) {
+        // Old requests may finish after cancellation; only their own token can free the slot.
+        if (processingOwner.compareAndSet(requestId, 0L)) {
             isProcessing = false
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) refreshFiles()
@@ -201,12 +213,15 @@ class VoiceLoopActivity : Activity() {
         root.addView(makeButton("ЭКСПОРТ МЕТРИК CSV") { PerfMonitor.exportAndShare(this) }, topParams(8))
         root.addView(makeButton("P50 / P95 · СТАТИСТИКА") { AlertDialog.Builder(this).setTitle("BAZ Performance").setMessage(PerfMonitor.report()).setPositiveButton("Закрыть", null).show() }, topParams(8))
         root.addView(makeButton("ОЧИСТИТЬ КОНТЕКСТ ИИ") {
+            val owner = processingOwner.get()
+            val cloudWasActive = synchronized(aiCallLock) { activeAiCall != null }
             requestGeneration.incrementAndGet()
             cancelActiveAiCall()
             aiHistory.clear()
             isListening = false
             try { audioRecord?.stop() } catch (_: Exception) { }
-            isProcessing = false
+            // Native ASR keeps its slot until decode actually returns.
+            if (cloudWasActive && owner != 0L) finishProcessing(owner)
             speechOutput.stop()
             interpretationText.text = "Контекст разговора очищен."
             statusText.text = "Локальный контекст очищен."
@@ -651,14 +666,17 @@ class VoiceLoopActivity : Activity() {
             }
             return
         }
-        isProcessing = true
+        if (!beginProcessing(requestId)) return
         runOnUiThread { if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) refreshFiles() }
         recognizeAndInterpret(samples, requestId)
     }
 
     private fun recognizeAndInterpret(samples: FloatArray, requestId: Long) {
         try {
-            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && requestId == requestGeneration.get()) {
                     assistantOrb?.setState(BazOrbState.PROCESSING)
@@ -703,7 +721,10 @@ class VoiceLoopActivity : Activity() {
                 stream.release()
             }
 
-            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             if (returnTranscriptOnly) {
                 finishProcessing(requestId)
                 runOnUiThread {
@@ -718,14 +739,23 @@ class VoiceLoopActivity : Activity() {
                 return
             }
 
-            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             val commandOutcome = commandEngine.execute(result)
-            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+            if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                finishProcessing(requestId)
+                return
+            }
             PerfMonitor.mark("intent_done")
             if (commandOutcome.handled) PerfMonitor.mark("action_done")
 
             runOnUiThread {
-                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return@runOnUiThread
+                if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+                    finishProcessing(requestId)
+                    return@runOnUiThread
+                }
                 transcriptText.text = if (result.isBlank()) "(пустой результат)" else result
                 statusText.text = "Готово · Stage 6 · ${speechOutput.engineLabel}\n" +
                     "Длина фразы: ${"%.2f".format(Locale.US, duration)} с\n" +
@@ -758,7 +788,10 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun requestAiAnswer(userText: String, requestId: Long) {
-        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) return
+        if (isFinishing || isDestroyed || requestId != requestGeneration.get()) {
+            finishProcessing(requestId)
+            return
+        }
         cancelActiveAiCall()
         if (!::cancelAiButton.isInitialized) {
             finishProcessing(requestId)
@@ -848,7 +881,7 @@ class VoiceLoopActivity : Activity() {
                     }
 
                     override fun onComplete() {
-                        requestFinished.set(true)
+                        if (!requestFinished.compareAndSet(false, true)) return
                         clearActiveAiCall(requestId)
                         finishProcessing(requestId)
                         val fullAnswer = answer.toString().trim()
@@ -874,7 +907,7 @@ class VoiceLoopActivity : Activity() {
                     }
 
                     override fun onError(message: String) {
-                        requestFinished.set(true)
+                        if (!requestFinished.compareAndSet(false, true)) return
                         clearActiveAiCall(requestId)
                         finishProcessing(requestId)
                         runOnUiThread {
@@ -891,8 +924,7 @@ class VoiceLoopActivity : Activity() {
                 }
             )
         } catch (error: Exception) {
-            requestFinished.set(true)
-            finishProcessing(requestId)
+            if (requestFinished.compareAndSet(false, true)) finishProcessing(requestId)
             cancelAiButton.visibility = View.GONE
             val message = error.message ?: "Не удалось запустить запрос к ${provider.displayName}."
             interpretationText.text = message
@@ -905,9 +937,10 @@ class VoiceLoopActivity : Activity() {
     }
 
     private fun cancelAiRequest() {
+        val owner = processingOwner.get()
         requestGeneration.incrementAndGet()
         cancelActiveAiCall()
-        isProcessing = false
+        if (owner != 0L) finishProcessing(owner)
         if (::cancelAiButton.isInitialized) cancelAiButton.visibility = View.GONE
         speechOutput.stop()
         statusText.text = "Запрос к ИИ отменён."
@@ -915,13 +948,20 @@ class VoiceLoopActivity : Activity() {
         refreshFiles()
     }
     override fun onPause() {
-        // Do not keep microphone capture or a cloud request running after leaving this screen.
-        if (isListening || isProcessing) {
+        // Stop capture/cloud work on backgrounding, but do not release an in-flight
+        // native ASR slot until the decoder has actually returned.
+        val owner = processingOwner.get()
+        val cloudWasActive = synchronized(aiCallLock) { activeAiCall != null }
+        if (isListening || owner != 0L) {
             requestGeneration.incrementAndGet()
             isListening = false
-            isProcessing = false
-            cancelActiveAiCall()
             try { audioRecord?.stop() } catch (_: Exception) { }
+            if (cloudWasActive && owner != 0L) {
+                cancelActiveAiCall()
+                finishProcessing(owner)
+            } else if (owner == 0L) {
+                cancelActiveAiCall()
+            }
             speechOutput.stop()
             if (!isFinishing && !isDestroyed) {
                 statusText.text = "Обработка остановлена: экран помощника скрыт."
@@ -940,10 +980,12 @@ class VoiceLoopActivity : Activity() {
     }
 
     override fun onDestroy() {
+        val owner = processingOwner.get()
+        val cloudWasActive = synchronized(aiCallLock) { activeAiCall != null }
         requestGeneration.incrementAndGet()
         isListening = false
-        isProcessing = false
         cancelActiveAiCall()
+        if (cloudWasActive && owner != 0L) finishProcessing(owner)
         try { audioRecord?.stop() } catch (_: Exception) { }
         val runningCapture = captureThread
         Thread({
