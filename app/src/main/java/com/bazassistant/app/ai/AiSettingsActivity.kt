@@ -70,6 +70,9 @@ class AiSettingsActivity : Activity() {
             hint = "Вставь API-ключ"
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // Never place an unsaved provider secret in Activity view-state snapshots or autofill.
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setTextColor(palette.primary)
             setHintTextColor(palette.muted)
             setBackgroundColor(palette.surface)
