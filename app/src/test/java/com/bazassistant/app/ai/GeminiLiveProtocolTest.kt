@@ -1,0 +1,34 @@
+package com.bazassistant.app.ai
+
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GeminiLiveProtocolTest {
+    @Test
+    fun websocketUsesGoogleLiveEndpointAndQueryParameterAuthentication() {
+        val key = "test+key/with?reserved=chars"
+        val url = GeminiLiveProtocol.websocketUrl(key).toHttpUrl()
+
+        assertEquals("wss", url.scheme)
+        assertEquals("generativelanguage.googleapis.com", url.host)
+        assertTrue(url.encodedPath.endsWith("GenerativeService.BidiGenerateContent"))
+        assertEquals(key, url.queryParameter("key"))
+        assertFalse(url.toString().contains(key))
+    }
+
+    @Test
+    fun audioWireFormatMatchesLiveApiRequirements() {
+        assertEquals(16_000, GeminiLiveProtocol.INPUT_RATE)
+        assertEquals(24_000, GeminiLiveProtocol.OUTPUT_RATE)
+        assertEquals(320, GeminiLiveProtocol.INPUT_CHUNK_SAMPLES)
+        assertEquals("audio/pcm;rate=16000", GeminiLiveProtocol.INPUT_AUDIO_MIME_TYPE)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun blankApiKeyIsRejectedBeforeOpeningSocket() {
+        GeminiLiveProtocol.websocketUrl(" ")
+    }
+}
