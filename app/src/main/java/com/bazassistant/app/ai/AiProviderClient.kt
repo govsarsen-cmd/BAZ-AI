@@ -11,7 +11,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 data class AiChatMessage(val role: String, val content: String)
@@ -74,7 +75,16 @@ interface AiProviderStreamListener {
  */
 class AiProviderClient(context: Context? = null) {
     private val appContext = context?.applicationContext
-    private val executor = Executors.newFixedThreadPool(2)
+    // Keep at most two active network streams and eight pending requests. A bounded
+    // queue prevents repeated UI/voice requests from retaining an unbounded backlog.
+    private val executor = ThreadPoolExecutor(
+        2,
+        2,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(8),
+        ThreadPoolExecutor.AbortPolicy()
+    )
 
     private fun baseHttpBuilder() = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
