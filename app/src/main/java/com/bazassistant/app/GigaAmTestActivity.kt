@@ -452,6 +452,11 @@ class GigaAmTestActivity : Activity() {
         recognizer = null
     }
 
+    override fun onPause() {
+        if (isRecording) stopRecording()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         isRecording = false
         try {
