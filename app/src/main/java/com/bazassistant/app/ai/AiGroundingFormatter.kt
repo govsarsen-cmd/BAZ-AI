@@ -60,3 +60,103 @@ object AiGroundingFormatter {
         false
     }
 }
+
+/**
+ * Parses the completed Interactions API resource. Streaming completion events carry
+ * usage and status, but not the assembled steps; retrieve these from the stored resource.
+ */
+object GeminiGroundingMetadataParser {
+    fun queriesFromSearchCallDelta(delta: JSONObject?): List<String> {
+        val arguments = delta?.optJSONObject("arguments") ?: return emptyList()
+        return extractQueries(arguments)
+    }
+
+    fun parseInteraction(interaction: JSONObject): AiGroundingMetadata {
+        val sources = linkedMapOf<String, AiGroundingSource>()
+        val queries = linkedSetOf<String>()
+        var suggestions: String? = null
+        val steps = interaction.optJSONArray("steps") ?: JSONArray()
+
+        for (index in 0 until steps.length()) {
+            val step = steps.optJSONObject(index) ?: continue
+            when (step.optString("type")) {
+                "google_search_call" -> {
+                    extractQueries(step.optJSONObject("arguments")).forEach(queries::add)
+                }
+                "google_search_result" -> {
+                    val results = step.optJSONArray("result")
+                    if (results != null) {
+                        for (resultIndex in 0 until results.length()) {
+                            val result = results.optJSONObject(resultIndex) ?: continue
+                            val url = result.optString("url").trim()
+                            if (isWebUrl(url)) {
+                                val title = result.optString("title").ifBlank { url }
+                                val snippet = result.optString("snippet")
+                                sources[url] = AiGroundingSource(title, url, snippet)
+                            }
+                            if (suggestions.isNullOrBlank()) {
+                                val html = result.optString("search_suggestions")
+                                if (html.isNotBlank() && html.length <= MAX_SUGGESTIONS_LENGTH) {
+                                    suggestions = html
+                                }
+                            }
+                        }
+                    }
+                    if (suggestions.isNullOrBlank()) {
+                        val html = step.optString("search_suggestions")
+                        if (html.isNotBlank() && html.length <= MAX_SUGGESTIONS_LENGTH) {
+                            suggestions = html
+                        }
+                    }
+                }
+                "model_output" -> {
+                    val content = step.optJSONArray("content") ?: continue
+                    for (contentIndex in 0 until content.length()) {
+                        val block = content.optJSONObject(contentIndex) ?: continue
+                        val annotations = block.optJSONArray("annotations") ?: continue
+                        for (annotationIndex in 0 until annotations.length()) {
+                            val annotation = annotations.optJSONObject(annotationIndex) ?: continue
+                            if (annotation.optString("type") != "url_citation") continue
+                            val url = annotation.optString("url").trim()
+                            if (!isWebUrl(url)) continue
+                            val title = annotation.optString("title").ifBlank { url }
+                            sources[url] = AiGroundingSource(title, url)
+                        }
+                    }
+                }
+            }
+        }
+
+        return AiGroundingMetadata(
+            sources = sources.values.take(8),
+            searchQueries = queries.map { it.trim().take(200) }.filter(String::isNotEmpty).take(4),
+            searchSuggestionsHtml = suggestions
+        )
+    }
+
+    private fun extractQueries(arguments: JSONObject?): List<String> {
+        if (arguments == null) return emptyList()
+        val queries = linkedSetOf<String>()
+        val array = arguments.optJSONArray("queries")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                array.optString(index).trim()
+                    .takeIf { it.isNotEmpty() }?.let(queries::add)
+            }
+        }
+        arguments.optString("query").trim()
+            .takeIf { it.isNotEmpty() }?.let(queries::add)
+        return queries.toList()
+    }
+
+    private fun isWebUrl(value: String): Boolean = try {
+        val uri = URI(value.trim())
+        (uri.scheme.equals("https", ignoreCase = true) ||
+            uri.scheme.equals("http", ignoreCase = true)) && !uri.host.isNullOrBlank()
+    } catch (_: Exception) {
+        false
+    }
+
+    private const val MAX_SUGGESTIONS_LENGTH = 8_000
+}
+
