@@ -165,6 +165,11 @@ class CustomCommandsActivity : Activity() {
         }
     }
 
+    override fun onDestroy() {
+        engine.shutdown()
+        super.onDestroy()
+    }
+
     private fun label(value: String, size: Float, color: Int, bold: Boolean, top: Int = 0): TextView =
         TextView(this).apply {
             text = value
