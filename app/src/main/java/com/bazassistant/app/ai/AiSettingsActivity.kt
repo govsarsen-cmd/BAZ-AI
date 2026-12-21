@@ -300,6 +300,8 @@ class AiSettingsActivity : Activity() {
     override fun onDestroy() {
         testCall?.cancel()
         client.shutdown()
+        if (::keyInput.isInitialized) keyInput.text?.clear()
+        if (::accountIdInput.isInitialized) accountIdInput.text?.clear()
         super.onDestroy()
     }
 
