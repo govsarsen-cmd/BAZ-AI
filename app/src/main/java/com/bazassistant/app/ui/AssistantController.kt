@@ -290,6 +290,15 @@ class AssistantController(
         emitState("Запрос отменён.")
     }
 
+    fun cancelCloudRequest() {
+        if (mutableUiState.value !is AssistantUiState.AskingCloud) return
+        requestGeneration.incrementAndGet()
+        activeAiCall?.cancel()
+        activeAiCall = null
+        transition(AssistantUiEvent.Reset)
+        emitState("Облачный запрос остановлен: согласие отключено.")
+    }
+
     private fun transition(event: AssistantUiEvent) {
         mutableUiState.value = AssistantUiReducer.reduce(mutableUiState.value, event)
     }
@@ -372,7 +381,7 @@ class AssistantController(
                         filled = 0
                         if (vad.isSpeechDetected() && !sawSpeech) {
                             sawSpeech = true
-                            emitState("Речь обнаружена. Жду окончания фразы…", true)
+                            emitState("Речь обнаружена. Жду окончания фразы…", true, requestId)
                         }
                         if (!vad.empty()) {
                             val segment = vad.front()
@@ -410,7 +419,7 @@ class AssistantController(
 
         if (closed || requestId != requestGeneration.get()) return
         if (captureError != null) {
-            emitError("Ошибка микрофона/VAD: $captureError")
+            emitError("Ошибка микрофона/VAD: $captureError", requestId)
             return
         }
         speechEndedAt = SystemClock.elapsedRealtime()
@@ -421,7 +430,8 @@ class AssistantController(
             emitState(
                 if (sawSpeech) "Не удалось завершить фразу. Попробуй сказать короче."
                 else "Речь не обнаружена. Нажми кнопку и повтори.",
-                false
+                false,
+                requestId
             )
             return
         }
@@ -444,7 +454,7 @@ class AssistantController(
 
     private fun recognizeAndDispatch(samples: FloatArray, requestId: Long) {
         try {
-            emitState("Распознаю речь локально на GigaAM-v4…")
+            emitState("Распознаю речь локально на GigaAM-v4…", requestId = requestId)
             var current = recognizer
             if (current == null) {
                 current = OfflineRecognizer(
@@ -476,23 +486,25 @@ class AssistantController(
             if (closed || requestId != requestGeneration.get()) return
             if (recognized.isBlank()) {
                 transition(AssistantUiEvent.Reset)
-                emitState("Не удалось распознать слова. Попробуй ещё раз.")
+                emitState("Не удалось распознать слова. Попробуй ещё раз.", requestId = requestId)
                 return
             }
             textReadyAt = SystemClock.elapsedRealtime()
             mutableTranscript.value = recognized
             mutableDebugTimings.value = mutableDebugTimings.value + ("speech_to_text_ms" to (textReadyAt - speechEndedAt).coerceAtLeast(0L))
-            post { if (!closed) listener.onTranscript(recognized) }
+            post { if (!closed && requestId == requestGeneration.get()) listener.onTranscript(recognized) }
             dispatchRecognizedText(recognized, requestId)
         } catch (error: Exception) {
-            emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}")
+            if (!closed && requestId == requestGeneration.get()) {
+                emitError("Ошибка ASR: ${error.message ?: error.javaClass.simpleName}", requestId)
+            }
         }
     }
 
     private fun dispatchRecognizedText(userText: String, requestId: Long) {
         if (closed || requestId != requestGeneration.get()) return
         transition(AssistantUiEvent.LocalCommandStarted)
-        emitState("Выполняю локальную команду…")
+        emitState("Выполняю локальную команду…", requestId = requestId)
         val outcome = commandEngine.execute(userText)
         if (closed || requestId != requestGeneration.get()) return
         val savedSpeechRate = appContext.getSharedPreferences("baz_voice_settings", Context.MODE_PRIVATE)
@@ -500,7 +512,7 @@ class AssistantController(
         speechOutput.setSpeechRate(savedSpeechRate)
         mutableDebugTimings.value = mutableDebugTimings.value + ("command_ms" to (SystemClock.elapsedRealtime() - textReadyAt).coerceAtLeast(0L))
         if (outcome.handled) {
-            deliverAnswer(outcome.speechText.ifBlank { outcome.displayText })
+            deliverAnswer(outcome.speechText.ifBlank { outcome.displayText }, requestId = requestId)
         } else requestCloudAnswer(userText, requestId)
     }
 
@@ -513,11 +525,11 @@ class AssistantController(
         activeAiCall = null
 
         if (AiPrivacy.looksSensitive(userText)) {
-            deliverAnswer("В запросе могут быть личные или секретные данные. Я не отправил его в облако.")
+            deliverAnswer("В запросе могут быть личные или секретные данные. Я не отправил его в облако.", requestId = requestId)
             return
         }
         if (!AiPrivacy.isCloudTextAllowed(appContext)) {
-            deliverAnswer("Локальная команда не найдена. Облачный ИИ выключен: разреши отправку текста в настройках приватности, если хочешь использовать его.")
+            deliverAnswer("Локальная команда не найдена. Облачный ИИ выключен: разреши отправку текста в настройках приватности, если хочешь использовать его.", requestId = requestId)
             return
         }
 
@@ -525,13 +537,13 @@ class AssistantController(
         val provider: AiProvider = selection.provider
         val credentials = try { credentialsStore.read(provider) } catch (_: Exception) { null }
         if (credentials == null) {
-            deliverAnswer("Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него.")
+            deliverAnswer("Для разговорного режима добавь API-ключ ${provider.displayName} в настройках ИИ. Локальные команды работают без него.", requestId = requestId)
             return
         }
 
         val quota = OpenRouterQuota.reserve(appContext)
         if (!quota.allowed) {
-            deliverAnswer(quota.message)
+            deliverAnswer(quota.message, requestId = requestId)
             return
         }
 
@@ -539,7 +551,7 @@ class AssistantController(
         val emotionParser = EmotionTagParser()
         val emotionEffects = mutableListOf<String>()
         val history = synchronized(historyLock) { AiPrivacy.safeHistory(aiHistory) }
-        emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.")
+        emitState("Обрабатываю текст через ${provider.displayName}. Аудио не отправляется.", requestId = requestId)
         try {
             val request = aiClient.stream(
                 provider = provider,
@@ -558,7 +570,7 @@ class AssistantController(
                         }
                         val partial = answer.toString()
                         mutableAnswer.value = partial
-                        post { if (!closed) listener.onAnswer(partial) }
+                        post { if (!closed && requestId == requestGeneration.get()) listener.onAnswer(partial) }
                     }
 
                     override fun onComplete() {
@@ -572,7 +584,7 @@ class AssistantController(
                         }
                         val fullAnswer = answer.toString().trim()
                         if (fullAnswer.isBlank()) {
-                            deliverAnswer("ИИ вернул пустой ответ. Попробуй переформулировать вопрос.")
+                            deliverAnswer("ИИ вернул пустой ответ. Попробуй переформулировать вопрос.", requestId = requestId)
                             return
                         }
                         synchronized(historyLock) {
@@ -580,13 +592,13 @@ class AssistantController(
                             aiHistory += AiChatMessage("assistant", fullAnswer)
                             while (aiHistory.size > 12) aiHistory.removeAt(0)
                         }
-                        deliverAnswer(fullAnswer, emotionEffects.toList())
+                        deliverAnswer(fullAnswer, emotionEffects.toList(), requestId)
                     }
 
                     override fun onError(message: String) {
                         if (closed || requestId != requestGeneration.get()) return
                         activeAiCall = null
-                        deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message")
+                        deliverAnswer("Не удалось получить ответ от ${provider.displayName}. $message", requestId = requestId)
                     }
                 }
             )
@@ -594,15 +606,19 @@ class AssistantController(
         } catch (error: Exception) {
             if (requestId == requestGeneration.get() && !closed) {
                 activeAiCall = null
-                deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.")
+                deliverAnswer(error.message ?: "Не удалось запустить запрос к ${provider.displayName}.", requestId = requestId)
             }
         }
     }
 
-    private fun deliverAnswer(text: String, emotionEffects: List<String> = emptyList()) {
-        if (closed) return
+    private fun deliverAnswer(
+        text: String,
+        emotionEffects: List<String> = emptyList(),
+        requestId: Long? = null
+    ) {
+        if (closed || (requestId != null && requestId != requestGeneration.get())) return
         post {
-            if (closed) return@post
+            if (closed || (requestId != null && requestId != requestGeneration.get())) return@post
             mutableAnswer.value = text
             listener.onAnswer(text)
             listener.onState("Готово · ${speechOutput.engineLabel}")
@@ -678,11 +694,16 @@ class AssistantController(
         emitState("Контекст разговора очищен.")
     }
 
-    private fun emitState(text: String, isListening: Boolean = false) {
-        post { if (!closed) listener.onState(text, isListening) }
+    private fun emitState(text: String, isListening: Boolean = false, requestId: Long? = null) {
+        post {
+            if (!closed && (requestId == null || requestId == requestGeneration.get())) {
+                listener.onState(text, isListening)
+            }
+        }
     }
 
-    private fun emitError(text: String) {
+    private fun emitError(text: String, requestId: Long? = null) {
+        if (closed || (requestId != null && requestId != requestGeneration.get())) return
         val kind = when {
             text.contains("ASR", ignoreCase = true) -> AssistantErrorKind.ASR
             text.contains("микрофон", ignoreCase = true) || text.contains("VAD", ignoreCase = true) -> AssistantErrorKind.MICROPHONE
@@ -690,7 +711,7 @@ class AssistantController(
         }
         transition(AssistantUiEvent.Failed(kind, text))
         post {
-            if (!closed) {
+            if (!closed && (requestId == null || requestId == requestGeneration.get())) {
                 listener.onError(text)
                 listener.onState(text, false)
             }
